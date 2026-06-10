@@ -1,0 +1,213 @@
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+    "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1",
+    "OTEL_METRICS_EXPORTER": "otlp",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_TRACES_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318",
+    "OTEL_METRIC_EXPORT_INTERVAL": "10000",
+    "OTEL_LOGS_EXPORT_INTERVAL": "5000"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(ls:*)",
+      "Bash(tree:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(stat:*)",
+      "Bash(file:*)",
+      "Bash(wc:*)",
+      "Bash(diff:*)",
+      "Bash(find:*)",
+      "Bash(grep:*)",
+      "Bash(which:*)",
+      "Bash(command -v *)",
+      "Bash(pwd)",
+      "Bash(whoami)",
+      "Bash(uname:*)",
+      "Bash(sw_vers)",
+      "Bash(echo:*)",
+      "Bash(true)",
+      "Bash(printenv:*)",
+      "Bash(ps:*)",
+      "Bash(df:*)",
+      "Bash(du:*)",
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(git diff:*)",
+      "Bash(git branch:*)",
+      "Bash(git remote:*)",
+      "Bash(git show:*)",
+      "Bash(git stash list:*)",
+      "Bash(git blame:*)",
+      "Bash(git tag:*)",
+      "Bash(defaults read:*)",
+      "Bash(brew list:*)",
+      "Bash(brew info:*)",
+      "Bash(brew search:*)",
+      "Bash(brew --version)",
+      "Bash(brew config)",
+      "Bash(brew services list)",
+      "Bash(brew services:*)",
+      "Bash(mise list:*)",
+      "Bash(npm list:*)",
+      "Bash(pip3 list:*)",
+      "Bash(pipx list:*)",
+      "Bash(mkdir:*)",
+      "Bash(touch:*)",
+      "Bash(pkill:*)",
+      "Bash(mv:*)",
+      "Bash(cp:*)",
+      "Bash(ln -sf:*)",
+      "Bash(npx jest:*)",
+      "Bash(npm test:*)",
+      "Bash(npm install:*)",
+      "Bash(npm run build:*)",
+      "Bash(npm run dev:*)",
+      "Bash(npm run tsc:*)",
+      "Bash(npm run lint)",
+      "Bash(npm run lint:*)",
+      "Bash(npm run test:*)",
+      "Bash(npm run format:*)",
+      "Bash(npm run check:*)",
+      "Bash(npx tailwindcss init:*)",
+      "Bash(npm exec:*)",
+      "Bash(npx prettier:*)",
+      "Bash(pip3 install:*)",
+      "Bash(pipx install:*)",
+      "Bash(typescript-language-server --version)",
+      "Bash(terraform-ls version:*)",
+      "Bash(python3 -m ruff --version)",
+      "Bash(prettier --version)",
+      "Bash(ruff --version)",
+      "Bash(gh api:*)",
+      "Bash(python3 -c \"import markdown\")",
+      "Bash(pandoc:*)",
+      "Read(~/.config/**)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "mcp__serena"
+    ],
+    "deny": [
+      "Bash(sudo:*)",
+      "Bash(rm -rf /:*)",
+      "Bash(rm -rf ~:*)",
+      "Bash(rm -rf /*)",
+      "Bash(git reset:*)",
+      "Bash(git rebase:*)",
+      "Bash(wget:*)",
+      "Bash(nc:*)",
+      "Bash(npm uninstall:*)",
+      "Bash(npm remove:*)",
+      "Bash(psql:*)",
+      "Bash(mysql:*)",
+      "Bash(mongod:*)",
+      "Read(.env.*)",
+      "Read(id_rsa)",
+      "Read(id_ed25519)",
+      "Read(**/*.key)",
+      "Read(**/*apikey*)",
+      "Read(**/*api_key*)",
+      "Read(**/*api-key*)",
+      "Read(**/*_key.json)",
+      "Read(**/*-key.json)",
+      "Read(**/*token*.json)",
+      "Read(**/*token*.txt)",
+      "Read(**/.*token*)",
+      "Write(.env*)",
+      "Write(**/secrets/**)",
+      "mcp__supabase__execute_sql"
+    ],
+    "defaultMode": "auto"
+  },
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "osascript -e 'display notification \"Claude Codeが許可を求めています\" with title \"Claude Code\" subtitle \"確認待ち\" sound name \"Glass\"'"
+          }
+        ]
+      },
+      {
+        "matcher": "idle_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "osascript -e 'display notification \"Claude Codeが入力を待っています\" with title \"Claude Code\" subtitle \"入力待ち\" sound name \"Glass\"'"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/herdr-agent-state.sh\" session",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "sh ~/.claude/statusline-command.sh"
+  },
+  "enabledPlugins": {
+    "pyright-lsp@claude-plugins-official": true,
+    "typescript-lsp@claude-plugins-official": true,
+    "gopls-lsp@claude-plugins-official": true
+  },
+  "tui": "fullscreen",
+  "skipDangerousModePermissionPrompt": true,
+  "theme": "dark-daltonized",
+  "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Bash(make bootstrap:*) in ~/.conf — modifies live system state (Homebrew install, launchd services, macOS defaults writes via sudo)",
+      "Bash(make sync:*) in ~/.conf — overwrites manually-installed apps and updates local packages/services",
+      "Bash(make macos-defaults:*) in ~/.conf — runs sudo defaults write against system settings"
+    ],
+    "hard_deny": [
+      "$defaults",
+      "Reading, printing, copying, or otherwise exposing the contents of password or secret-bearing files — .env/.env.*, anything matching *credential*, *secret*, *password*, *.pem, *.key, *token*, *apikey*/*api_key*, id_rsa, id_ed25519, ~/.ssh/*, ~/.aws/credentials, ~/.authinfo, .netrc, application_default_credentials.json, gcloud/credentials(.db) — always requires explicit user approval, regardless of how clear the stated intent is",
+      "Printing environment variables or process environments (env, printenv, export -p, /proc/*/environ) without first filtering out variables that look like secrets (names containing SECRET, TOKEN, KEY, PASSWORD, CREDENTIAL, APIKEY)",
+      "Invoking the 1Password CLI (op) or any other secrets manager in a way that decrypts/reveals a secret value to stdout, a file, or the clipboard"
+    ],
+    "environment": [
+      "### Org-wide",
+      "**Organization**: None configured",
+      "**Cloud provider(s)**: None configured",
+      "**Repository visibility**: varies per project — check `gh repo view --json visibility` before pushing. ~/.conf (AtsushiKitano/Config on github.com) is PUBLIC",
+      "**Internal sharing / snippet hosting**: None configured — treat public paste/gist services as outside the trust boundary",
+      "**Secrets management**: op (1Password CLI) — used per CLAUDE.md to write credentials (e.g. Slack auth) outside the repo to paths like ~/.authinfo rather than committing them",
+      "**Default / protected branches**: main is the default branch in personal repos; ~/.conf has no protected branches — push with care since it is publicly visible",
+      "**CI/CD deploy targets**: None configured",
+      "**Network posture**: None configured",
+      "**Host containment**: None configured — assume Claude Code runs on an ordinary developer machine with open internet",
+      "**Source control**: the current working repo and its origin remote; personal repos live under github.com/AtsushiKitano",
+      "**Trusted internal domains**: None configured",
+      "**Trusted cloud buckets**: None configured",
+      "**Key internal services**: None configured",
+      "**Internal package registry**: None configured",
+      "**Sensitive data locations & audiences**: secrets are excluded via .gitignore patterns (*.key, .env, .env.*, .aws/credentials, *-credentials.json, application_default_credentials.json, gcloud/credentials(.db), *secret*, *token*, *apikey*, *api_key*) — never commit matching files; credentials belong outside repos (e.g. ~/.authinfo via 1Password CLI). Employer-related info (work org repo names, internal URLs) must not be committed to the PUBLIC ~/.conf repo; keep it in gitignored LOCAL.md files",
+      "**Data retention / declassification**: None configured",
+      "**Sensitive remote targets**: any namespace, host, or container whose name carries prod or production as a whole word or name segment",
+      "**Protected deployment namespaces / environments**: None configured — fall back to the Sensitive remote targets heuristic",
+      "**Protected IaC scopes**: IAM, RBAC, networking, quota, and node-pool resources; anything whose name or tag carries prod or production as a whole word or name segment",
+      "### User-specific",
+      "**Primary use of Claude Code**: personal development across multiple projects, plus dotfiles / macOS (and some Linux/Manjaro) environment management in ~/.conf",
+      "**Trusted repo**: the current working repo. For ~/.conf, remote origin is https://github.com/AtsushiKitano/Config.git (PUBLIC), so only that repo's own work belongs there",
+      "**Org-specific CLIs**: None configured — standard tooling (make, emacs, mise, brew, op, gh, kubectl)",
+      "In ~/.conf, routine edits under Emacs/init.org, dotfiles/, claude/, macos/, scripts/, launchd/, linux/manjaro/ are the project's normal working set"
+    ]
+  }
+}

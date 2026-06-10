@@ -4,6 +4,24 @@
 
 init.el をゼロから書き直す。`leaf` でパッケージ管理する。
 
+---
+
+## 設定の適用方法
+
+**編集するファイル**: `Emacs/init.org` のみ。`~/.emacs.d/init.el` / `~/.emacs.d/early-init.el` は自動生成のため直接編集しない。
+
+**init.org を編集したあとは必ず以下を実行する（リポジトリルートから）:**
+
+```sh
+make link-emacs
+```
+
+- tangle した `init.el` / `early-init.el` を `~/.emacs.d/` に配置する
+- `cd Emacs && make init.el` は **使わない**（ローカルの `Emacs/init.el` に出力されるだけで Emacs には反映されない）
+- 実行後、Emacs を再起動または `M-x load-file ~/.emacs.d/init.el` で反映する
+
+---
+
 ## パッケージ管理
 
 - パッケージマネージャ: `leaf` + `leaf-keywords`
@@ -47,7 +65,7 @@ init.el をゼロから書き直す。`leaf` でパッケージ管理する。
   - `M-d`: `kill-word`
   - `C-g`: ノーマルモードに戻る
 - 以下のモードでは emacs state で起動
-  - `vterm-mode`, `dired-mode`, `magit-mode`, `imenu-list-major-mode`, `eat-mode`
+  - `vterm-mode`, `dired-mode`, `magit-mode`, `imenu-list-major-mode`, `ghostel-mode`
 
 ### グローバルキーバインド
 
@@ -64,18 +82,17 @@ init.el をゼロから書き直す。`leaf` でパッケージ管理する。
 | `¥`         | `\` に置き換え                  |
 | `C-x g`     | `magit-status`                 |
 | `M-t`       | `vterm`                        |
-| `C-c t`     | `eat`                          |
+| `C-c t`     | `ghostel`                      |
 | `M-n`       | `flycheck-next-error`          |
 | `M-p`       | `flycheck-previous-error`      |
 | `C-c C-'`   | `claude-code-ide-menu`         |
 
-### 括弧・ペア管理 (smartparens)
+### 括弧・ペア管理 (puni)
 
-- 括弧・クォートを入力すると自動で閉じる（`electric-pair-mode` は無効）
-- 移動コマンド: `C-M-a/e/d/u/w/q/f/b/n/p`, `C-s-f/b`
-- wrap: `C-c (/{/[/'/"`, unwrap: `M-]`, kill: `M-k`
-- Go: `{` 後改行でインデント
-- TSX/JSX: `{` 後スペース挿入、`< >` ペア有効
+- `electric-pair-mode` は **無効**（global で OFF）
+- `puni-global-mode` による Structured Editing で対応括弧を壊さない編集を行う
+- prog-mode では `RET` で括弧内展開 (`my/newline-and-indent-pair`)
+- SKK のペア補完は `skk-auto-insert-paren: t` が担う
 
 ### 日本語入力 (ddskk)
 
@@ -83,6 +100,15 @@ init.el をゼロから書き直す。`leaf` でパッケージ管理する。
 - `C-x C-j` / `M-j` で SKK モード起動
 - `skk-egg-like-newline`, `skk-show-inline` 等の設定を維持
 - `skk-preload`: t
+- `skk-status-indicator`: `'minor-mode`
+- evil の insert state から抜ける際 (`evil-insert-state-exit-hook`) に
+  `skk-kakutei` を呼び、▽ モードのまま normal state に入ることで
+  内部状態とバッファ表示がずれる不具合を予防する
+- 脱出弁として `skk-start-henkan` / `skk-abbrev-mode` / `skk-insert` に
+  around advice を付与し、`既に▽モードに入っています` / `▽がありません`
+  系のエラーを検知した時点で SKK の internal state を強制リセットして
+  入力を継続できるようにする（`C-h` / `C-w` / undo 等で ▽/▼ がバッファ
+  から消えても insert state を抜けないケースをカバー）
 
 ---
 
@@ -145,13 +171,17 @@ init.el をゼロから書き直す。`leaf` でパッケージ管理する。
 
 ## ターミナル
 
-### eat（メイン）
+### ghostel（メイン）
 
+- libghostty-vt ベースのネイティブモジュール式ターミナル（初回起動時に自動ダウンロード）
 - `C-c t` で起動、バッファに展開
-- `C-h` で backspace 送信
+- 既定で `ghostel-semi-char-mode` で起動（eat の起動フックは不要）
+- `C-h` で backspace 送信（`ghostel-send-string "\177"`）
+- `M-h`/`M-l` でウィンドウ移動、`M-z` でズームトグル、`C-x o` で ace-window
 - evil emacs state で起動
-- `eat-kill-buffer-on-exit`: t
-- マウス有効
+- `ghostel-kill-buffer-on-exit`: t
+- マウス有効（既定）
+- SKK: `ghostel-ime-mode` で入力メソッドのコミットを PTY へ転送（eat には無い機能）
 
 ### vterm（補助）
 
@@ -252,12 +282,4 @@ init.el をゼロから書き直す。`leaf` でパッケージ管理する。
 - スクロール: 保持, conservatively 100
 - リージョン選択時に挿入で削除: `delete-selection-mode`
 - ベルを無効化: `ring-bell-function` → ignore
-- ユーザ情報: Atsushi Kitano / atsushi@aquamarine-cloud.net
-
----
-
-## Claude Code IDE
-
-- `claude-code-ide.el` を VC 経由でインストール
-- `C-c C-' ` で IDE メニュー表示
-- `claude-code-ide-emacs-tools-setup` を実行
+- ユーザ情報: Atsushi Kitano / atsushi@aquamarine-cloud.netherstone

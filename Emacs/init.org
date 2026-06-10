@@ -1,9 +1,35 @@
 #+title: Emacs Configuration
 #+date: 2026-02-15
+#+author: Atsushi Kitano
+
+* このファイルについて
+
+このファイルは [[https://orgmode.org/worg/org-contrib/babel/intro.html][Org Babel のリテラルプログラミング]] によって Emacs の設定を管理している。
+=make link-emacs= を実行すると =init.org= がタングル（tangle）され、
+=~/.emacs.d/init.el= と =~/.emacs.d/early-init.el= が生成される。
+
+*編集するファイル*: =Emacs/init.org= のみ。=init.el= / =early-init.el= は自動生成のため直接編集しない。
+
+*生成コマンド*:
+#+begin_example
+make link-emacs   # init.org → ~/.emacs.d/init.el と early-init.el を生成
+#+end_example
+
+*パッケージ構成の概要*:
+| 役割 | パッケージ |
+|------|-----------|
+| パッケージ管理 | leaf, leaf-keywords |
+| キーバインド | evil, evil-collection |
+| 補完 | vertico, corfu, consult, orderless |
+| LSP | eglot |
+| 日本語入力 | ddskk (AZIK) |
+| ターミナル | ghostel |
+| Git | magit, git-gutter |
 
 * early-init.el
 
-[early-init.el](https://ayatakesi.github.io/emacs/28.1/html/Early-Init-File.html) は、
+[[https://ayatakesi.github.io/emacs/28.1/html/Early-Init-File.html][early-init.el]] は Emacs が GUI フレームを生成する *前* に読み込まれる設定ファイル。
+パッケージシステムの初期化より前に実行されるため、フレーム外観やネイティブコンパイルの設定に使う。
 
 ** header
 
@@ -11,25 +37,43 @@
   ;;; early-init.el -*- coding: utf-8 ; lexical-binding: t -*-
 #+end_src
 
-** init処理中
+** デバッグ設定
 
-[debug-on-error](https://ayatakesi.github.io/emacs/24.5/elisp_html/Error-Debugging.html) により、エラー発生を気づけるようにする。
+[[https://ayatakesi.github.io/emacs/24.5/elisp_html/Error-Debugging.html][debug-on-error]] を有効にしてエラー発生時にデバッガを起動する。
+起動時のエラーを見逃さないようにするため常時有効にしている。
 
 #+begin_src emacs-lisp :tangle early-init.el
   (setq debug-on-error t)
 #+end_src
 
-** init.orgのみの編集
+** native-comp のリンカパス (macOS)
+
+Homebrew の =gcc= が新しくなると libgccjit のリンカが =libemutls_w.a=
+（=gcc/<arch>/<ver>/= 配下にある）を見つけられず =ld: library 'emutls_w' not found=
+で native compilation が失敗する。Homebrew の gcc が提供するライブラリ
+ディレクトリを =LIBRARY_PATH= に追加して回避する。
 
 #+begin_src emacs-lisp :tangle early-init.el
-  (let ((x-init-org (concat user-emacs-directory "init.org"))
-  		(x-init-el (concat user-emacs-directory "init.el")))
-  (when (file-newer-than-file-p x-init-org x-init-el)
-  	(message "WARN: init.el is old.\n")))
+  (when (eq system-type 'darwin)
+    (let* ((brew-prefix (or (getenv "HOMEBREW_PREFIX") "/opt/homebrew"))
+           (gcc-current (expand-file-name "lib/gcc/current" brew-prefix))
+           (extra-dirs (when (file-directory-p gcc-current)
+                         (cons gcc-current
+                               (file-expand-wildcards
+                                (expand-file-name "gcc/*/*" gcc-current))))))
+      (when extra-dirs
+        (setenv "LIBRARY_PATH"
+                (mapconcat #'identity
+                           (append extra-dirs
+                                   (when (getenv "LIBRARY_PATH")
+                                     (list (getenv "LIBRARY_PATH"))))
+                           ":")))))
 #+end_src
 
-
 ** 見た目の設定
+
+起動直後から UI を整える。パッケージ読み込み前に実行することで、
+初期フラッシュ（ツールバーが一瞬表示される現象）を防ぐ。
 
 #+begin_src emacs-lisp :tangle early-init.el
   ;; ツールバー非表示
@@ -50,7 +94,11 @@
   (setq native-comp-async-report-warnings-errors nil)
 #+end_src
 
-** フレーム
+** フレームサイズ・外観
+
+=default-frame-alist= はすべてのフレームに適用され、
+=initial-frame-alist= は起動直後の最初のフレームにのみ適用される。
+ここでは両者を同じ値にしている。
 
 #+begin_src emacs-lisp :tangle early-init.el
   (setq default-frame-alist
@@ -67,6 +115,74 @@
   			  )
   			default-frame-alist))
   (setq initial-frame-alist default-frame-alist)
+#+end_src
+
+*** フレーム透明度の調整キーバインド
+
+選択中フレームの不透明度 (=alpha=) を増減する。=C-c == で濃く (不透明)、
+=C-c -= で薄く (透明)、=C-c 0= で既定値 (90) に戻す。=set-frame-parameter nil=
+で選択フレームのみに作用するため、emacsclient で複数フレームを開いていても
+フレーム単位で調整できる。
+
+#+begin_src emacs-lisp :tangle yes
+;;; init.el --- User init file -*- lexical-binding: t -*-
+#+end_src
+
+#+begin_src emacs-lisp :tangle yes
+(defun my/frame-alpha--current ()
+  "選択中フレームの不透明度 (0-100) を返す。未設定なら 100。"
+  (let ((a (frame-parameter nil 'alpha)))
+    (cond ((numberp a) a)
+          ((consp a) (car a))            ; (active . inactive)
+          (t 100))))
+
+(defun my/frame-alpha-adjust (delta)
+  "選択中フレームの不透明度を DELTA だけ変える (10-100 にクランプ)。"
+  (let ((new (max 10 (min 100 (+ (my/frame-alpha--current) delta)))))
+    (set-frame-parameter nil 'alpha new)
+    (message "Frame opacity: %d%%" new)))
+
+(defun my/frame-alpha-increase ()
+  "背景を濃く (不透明に) する。"
+  (interactive)
+  (my/frame-alpha-adjust 5))
+
+(defun my/frame-alpha-decrease ()
+  "背景を薄く (透明に) する。"
+  (interactive)
+  (my/frame-alpha-adjust -5))
+
+(defun my/frame-alpha-reset ()
+  "不透明度を既定値 (90) に戻す。"
+  (interactive)
+  (set-frame-parameter nil 'alpha 90)
+  (message "Frame opacity: 90%% (reset)"))
+
+(global-set-key (kbd "C-c =") #'my/frame-alpha-increase)
+(global-set-key (kbd "C-c -") #'my/frame-alpha-decrease)
+(global-set-key (kbd "C-c 0") #'my/frame-alpha-reset)
+#+end_src
+
+*** 文字サイズの拡大・縮小キーバインド
+
+=text-scale= による文字 (フォント) サイズの拡大・縮小を単打で行う。バッファ単位。
+=C-= / C-+= で拡大、=C--= で縮小、=C-0= で既定サイズに戻す。
+標準の =C-x C-+= / =C-x C--= / =C-x C-0= も引き続き使える。
+
+衝突確認: =C-= / C-+= は未割当で安全。=C--= は標準の =negative-argument=、
+=C-0= は =digit-argument= を上書きする (Evil 各ステートとの衝突はなし)。
+数引数は =M--= / =M-0=〜=M-9= または =C-u= で代替できる。
+
+#+begin_src emacs-lisp :tangle yes
+(defun my/text-scale-reset ()
+  "文字サイズを既定に戻す。"
+  (interactive)
+  (text-scale-set 0))
+
+(global-set-key (kbd "C-=") #'text-scale-increase)
+(global-set-key (kbd "C-+") #'text-scale-increase)
+(global-set-key (kbd "C--") #'text-scale-decrease)
+(global-set-key (kbd "C-0") #'my/text-scale-reset)
 #+end_src
 
 
@@ -86,7 +202,13 @@
 
 ** パッケージマネージャ
 
-leaf, leaf-keywords, leaf-convert を使ってパッケージを管理する。gcmh でメモリ管理も行う。
+[[https://github.com/conao3/leaf.el][leaf]] を使ってパッケージを宣言的に管理する。
+=use-package= に近い DSL だが、キーワードが明確に分離されており読みやすい。
+
+- =leaf= 本体: パッケージ宣言の DSL
+- =leaf-keywords=: hydra, el-get, blackout などの追加キーワードを提供
+- =leaf-convert=: use-package 形式を leaf 形式に変換するユーティリティ
+- =gcmh=: アイドル時に GC を実行してパフォーマンスを改善する
 
 #+begin_src emacs-lisp :tangle yes
 (eval-and-compile
@@ -123,7 +245,7 @@ leaf, leaf-keywords, leaf-convert を使ってパッケージを管理する。g
   :ensure t
   :global-minor-mode t
   :custom
-  (gcmh-verbose . t))
+  (gcmh-verbose . nil))
 #+end_src
 
 ** mise パスの設定
@@ -141,24 +263,81 @@ mise (asdf 互換バージョンマネージャ) の shims パスを Emacs の P
 
 ** Homebrew パスの設定
 
-Homebrew (Apple Silicon) のバイナリパスを Emacs の PATH に追加する。
-claude-agent-acp など =/opt/homebrew/bin= にインストールされるツールのために必要。
+Homebrew のバイナリパスを Emacs の =exec-path= / =PATH= に追加する。
+claude-agent-acp など Homebrew 配下にインストールされるツールのために必要。
+Apple Silicon (=/opt/homebrew=) と Intel (=/usr/local=) 両対応。
 
 #+begin_src emacs-lisp :tangle yes
-;; Homebrew (Apple Silicon) のバイナリパスを追加
-;; claude-agent-acp など /opt/homebrew/bin にインストールされるツールのため
-(let ((homebrew-bin "/opt/homebrew/bin"))
-  (when (file-directory-p homebrew-bin)
+;; Homebrew のバイナリパスを追加 (AS: /opt/homebrew, Intel: /usr/local)
+(let* ((brew-prefix (or (getenv "HOMEBREW_PREFIX")
+                        (cl-find-if #'file-directory-p
+                                    '("/opt/homebrew" "/usr/local"))))
+       (homebrew-bin (and brew-prefix (expand-file-name "bin" brew-prefix))))
+  (when (and homebrew-bin (file-directory-p homebrew-bin))
     (add-to-list 'exec-path homebrew-bin)
     (setenv "PATH" (concat homebrew-bin ":" (getenv "PATH")))))
 #+end_src
 
+** Go パスの設定
+
+`go install` でインストールした gopls / goimports 等 (=$(go env GOBIN)= または
+=$(go env GOPATH)/bin=) を Emacs の =exec-path= / =PATH= に追加する。
+eglot が gopls を見つけられず ~(file-missing "Searching for program" ... "gopls")~
+で失敗するのを防ぐ。
+
+#+begin_src emacs-lisp :tangle yes
+(let ((go-bin (expand-file-name "go/bin" (or (getenv "GOPATH") "~"))))
+  (when (file-directory-p go-bin)
+    (add-to-list 'exec-path go-bin)
+    (setenv "PATH" (concat go-bin ":" (getenv "PATH")))))
+#+end_src
+
+** BasicTeX パスの設定
+
+BasicTeX のバイナリパスを Emacs の exec-path とサブプロセスの PATH の両方に追加する。
+org-latex-preview (pdflatex) や dvipng が shell-command 経由で呼ばれるため、
+exec-path だけでなく setenv "PATH" も必要。
+
+#+begin_src emacs-lisp :tangle yes
+(let ((tex-bin "/Library/TeX/texbin"))
+  (when (file-directory-p tex-bin)
+    (add-to-list 'exec-path tex-bin)
+    (setenv "PATH" (concat tex-bin ":" (getenv "PATH")))))
+#+end_src
+
+** Emacs 32 開発版バグの回避
+
+Emacs 32.0.50 開発版で ~connection-local-set-profile-variables~ が ~(setting-constant nil)~ エラーを起こす問題のワークアラウンド。
+~C-;~ (consult-buffer) や ~C-x C-b~ でバッファを開こうとした際、~project-try-vc~ 経由で ~vc-git~ が初めてロードされるときに発生する。
+
+#+begin_src emacs-lisp :tangle yes
+;; Workaround: Emacs 32 development build fails with (setting-constant nil) in
+;; connection-local-set-profile-variables when vc-git loads interactively via
+;; project-try-vc. The bug occurs in the gv/setf expansion for alist-get when
+;; adding a new key. This advice catches the error and falls back to direct
+;; alist manipulation.
+(defvar vc-git--program-version nil)
+(with-eval-after-load 'files-x
+  (advice-add 'connection-local-set-profile-variables :around
+    (lambda (orig-fn profile variables)
+      (condition-case nil
+          (funcall orig-fn profile variables)
+        (setting-constant
+         (let ((existing (assq profile connection-local-profile-alist)))
+           (if existing
+               (setcdr existing variables)
+             (push (cons profile variables) connection-local-profile-alist))))))
+    '((name . "emacs32-dev-fix"))))
+#+end_src
+
 ** 全体設定
 
-一般的な設定をまとめる。auto-save の保存先も設定する。
+一般的な動作設定をまとめる。
 
-- [Lockfile](https://ayatakesi.github.io/emacs/26.2/html/Interlocking.html)による多数のユーザーによる書き込みを防ぐことはしない
-- [](https://ayatakesi.github.io/emacs/24.5/elisp_html/Minibuffer-History.html)
+- [[https://ayatakesi.github.io/emacs/26.2/html/Interlocking.html][Lockfile]] は複数プロセスからの同時書き込みを防ぐが、個人環境では不要なため無効
+- auto-save ファイルは =~/.emacs.d/auto-save/= にまとめてプロジェクトを汚さない
+- バックアップも無効（Git で管理するため不要）
+- 改行コードは UTF-8 の LF に統一（=utf-8-unix=）
 
 #+begin_src emacs-lisp :tangle yes
 (leaf general-settings
@@ -167,7 +346,6 @@ claude-agent-acp など =/opt/homebrew/bin= にインストールされるツー
   (global-set-key [mouse-2] 'mouse-yank-at-click)
   (global-unset-key "\C-z")
   (delete-selection-mode t)
-  (electric-pair-mode t)
   (define-key global-map (kbd "C-{") 'hs-hide-block)
   (define-key global-map (kbd "C-}") 'hs-show-block)
   (define-key global-map (kbd "<C-tab>") 'hs-toggle-hiding)
@@ -195,6 +373,34 @@ claude-agent-acp など =/opt/homebrew/bin= にインストールされるツー
   (make-directory (expand-file-name "auto-save/" user-emacs-directory) t)
 #+end_src
 
+** バッファの自動クリーンアップ (midnight)
+
+長時間 daemon を起動しっぱなしにすると、定義ジャンプ (xref) やファイル参照で
+外部ファイル（site-packages 等）を大量に開いてバッファが溜まり、ファイル
+ハンドルや file-notify 監視・メモリを圧迫する。組み込みの =midnight= を使って
+一定時間表示されていないバッファを自動 kill する。
+
+- =clean-buffer-list= は「変更あり／表示中／プロセス付き」のバッファは kill しないため安全
+- 既定では毎日 0:00 に実行される。daemon で連続起動していても溜めないよう、
+  2 時間ごとにも実行する
+- =clean-buffer-list-delay-general= は日単位。1 日以上表示されていない一般
+  バッファを対象にする（作業中のバッファを誤って消さない粒度）
+
+#+begin_src emacs-lisp :tangle yes
+(leaf midnight
+  :require t
+  :custom
+  ;; 1 日以上表示されていない一般バッファを kill 対象にする
+  (clean-buffer-list-delay-general . 1)
+  ;; help/compilation 等の特別バッファは 2 時間 (7200 秒) で kill
+  (clean-buffer-list-delay-special . 7200)
+  :config
+  ;; 毎日 0:00 に clean-buffer-list を実行
+  (midnight-mode 1)
+  ;; 連続起動でも溜めないよう 2 時間ごとにも掃除する
+  (run-with-timer 7200 7200 #'clean-buffer-list))
+#+end_src
+
 ** 外観
 
 *** フォント
@@ -212,11 +418,18 @@ claude-agent-acp など =/opt/homebrew/bin= にインストールされるツー
 		(when (display-graphic-p)
 		  (let* ((ascii-family "Monaspace Neon NF")
 				 (jp-family "HackGen Console NF")
+				 (nerd-family "Symbols Nerd Font Mono")
 				 (ascii-spec (font-spec :family ascii-family :weight 'normal))
-				 (jp-spec    (font-spec :family jp-family    :weight 'normal)))
+				 (jp-spec    (font-spec :family jp-family    :weight 'normal))
+				 (nerd-spec  (font-spec :family nerd-family)))
 			(set-face-attribute 'default target-frame :family ascii-family :height 180)
 			(set-fontset-font nil 'ascii            ascii-spec target-frame 'append)
-			(set-fontset-font nil 'japanese-jisx0208 jp-spec   target-frame 'append))))))
+			(set-fontset-font nil 'japanese-jisx0208 jp-spec   target-frame 'append)
+			;; nerd-icons v3 は BMP PUA (U+E000-F8FF) と PUA-A (U+F0000-FFFFF) を使用する。
+			;; Monaspace/HackGen NF は v2 のため PUA-A グリフがない。
+			;; Symbols Nerd Font Mono (v3) をこれらの範囲に割り当てる。
+			(set-fontset-font nil '(#xE000 . #xF8FF)   nerd-spec target-frame 'prepend)
+			(set-fontset-font nil '(#xF0000 . #xFFFFF) nerd-spec target-frame 'prepend))))))
   (add-hook 'after-make-frame-functions #'my/setup-fonts)
   (when (display-graphic-p)
 	(my/setup-fonts)))
@@ -265,7 +478,123 @@ claude-agent-acp など =/opt/homebrew/bin= にインストールされるツー
   :global-minor-mode t
   :custom
   (doom-modeline-bar-width . 4)
-  (doom-modeline-hub . t))
+  (doom-modeline-hub . t)
+  ;; evil state などのモーダルアイコンを nerd-icons (v3 PUA-A) ではなく
+  ;; ASCII テキスト (<N>/<E>/<I> 等) で表示する。
+  ;; Monaspace Neon NF / HackGen Console NF は Nerd Fonts v2 のため
+  ;; U+F0xxx 台のグリフが文字化け (0F0/BF8 トーフボックス) になる。
+  (doom-modeline-modal-icon . nil))
+#+end_src
+
+*** 見た目の強化 (org-modern / spacious-padding / ligature / dashboard)
+
+UI をモダンに整える「おしゃれ」系パッケージ群。
+
+- =org-modern=: org の見出し・箇条書き・タグ・テーブル・ブロックを装飾
+- =spacious-padding=: フレーム内側に余白とクリーンなフリンジを与える
+- =ligature=: =->= =>= =!== などのプログラミングリガチャを表示 (Monaspace/FiraCode 対応)
+- =dashboard=: 起動画面に最近のファイル・プロジェクト・アジェンダを表示
+- =consult-theme= (=C-c T=): テーマをライブプレビューで切り替え
+
+#+begin_src emacs-lisp :tangle yes
+;; org をモダンに装飾
+(leaf org-modern
+  :ensure t
+  :hook ((org-mode-hook . org-modern-mode)
+         (org-agenda-finalize-hook . org-modern-agenda))
+  :custom
+  (org-modern-table . t)
+  (org-modern-star . 'replace))
+
+;; フレーム内側の余白・クリーンなフリンジ (rougier 風のミニマルな佇まい)
+(leaf spacious-padding
+  :ensure t
+  :global-minor-mode spacious-padding-mode)
+
+;; プログラミングリガチャ (Monaspace / FiraCode が対応)
+(leaf ligature
+  :ensure t
+  :config
+  (ligature-set-ligatures 't '("www"))
+  (ligature-set-ligatures
+   'prog-mode
+   '("->" "=>" "<-" "<=" ">=" "!=" "==" "===" "!==" ":=" "::" "..."
+     ".." "&&" "||" "|>" "<|" "++" "--" "**" "//" "/*" "*/" "</" "/>"
+     "</>" "<>" "?." "?:" "##" "###" "<->" "<--" "-->"))
+  (global-ligature-mode t))
+
+;; 起動画面 (ダッシュボード)
+(leaf dashboard
+  :ensure t
+  :custom
+  (dashboard-items . '((recents . 5) (projects . 5) (agenda . 5)))
+  (dashboard-center-content . t)
+  (dashboard-icon-type . 'nerd-icons)
+  (dashboard-set-heading-icons . t)
+  (dashboard-set-file-icons . t)
+  (dashboard-startup-banner . 'logo)
+  :config
+  (dashboard-setup-startup-hook)
+  ;; emacsclient / daemon の新規フレームでもダッシュボードを表示する
+  (setq initial-buffer-choice (lambda () (get-buffer-create dashboard-buffer-name))))
+
+;; テーマをライブプレビューで切り替え (consult 導入済み)
+(global-set-key (kbd "C-c T") #'consult-theme)
+#+end_src
+
+*** システム情報表示 (CPU / メモリ / ディスク)
+
+モードラインに macOS のシステム情報を表示する。
+非同期シェルコマンドで 10 秒ごとに収集し、doom-modeline セグメントに反映する。
+
+| 項目 | コマンド | 表示例 |
+|------|---------|--------|
+| CPU | =top -l 1= の user+sys | =CPU:23%= |
+| メモリ | =vm_stat= から使用率計算 | =MEM:61%= |
+| ディスク | =df -H /= の使用率 | =DSK:45%= |
+
+#+begin_src emacs-lisp :tangle yes
+(defvar my/sysinfo-string "" "モードラインに表示するシステム情報文字列.")
+
+(defun my/sysinfo--shell-command ()
+  "システム情報を収集するシェルコマンドを返す."
+  (concat
+   ;; CPU: top の1サンプルから user+sys を合算 (変数に取り出して % を除去)
+   "cpu=$(top -l 1 -n 0 -s 0 2>/dev/null"
+   " | awk '/CPU usage/{u=$3; s=$5; gsub(/%/,\"\",u); gsub(/%/,\"\",s); printf \"%.0f\", u+s}');"
+   ;; メモリ: vm_stat から (active+wired+compressor)/total を計算
+   "mem=$(vm_stat 2>/dev/null"
+   " | awk '/Pages free:/{f=int($3)} /Pages active:/{a=int($3)}"
+   " /Pages inactive:/{i=int($3)} /Pages wired down:/{w=int($4)}"
+   " /Pages occupied by compressor:/{c=int($5)}"
+   " END{t=f+a+i+w+c; if(t>0) printf \"%.0f\",(a+w+c)*100/t; else print \"?\"}');"
+   ;; ディスク: 使用量(使用率) のみ — 分母(総量)は表示しない
+   "disk=$(df -H / 2>/dev/null | awk 'NR==2{printf \"%s(%s)\",$3,$5}');"
+   "printf 'CPU:%s%% | MEM:%s%% | DSK:%s' \"${cpu:-?}\" \"${mem:-?}\" \"${disk:-?}\""))
+
+(defun my/sysinfo-update ()
+  "システム情報を非同期で更新する."
+  (let* ((buf (generate-new-buffer " *my-sysinfo*"))
+         (proc (start-process "my-sysinfo" buf
+                              "/bin/bash" "-c"
+                              (my/sysinfo--shell-command))))
+    (set-process-sentinel
+     proc
+     (lambda (p _e)
+       (when (zerop (process-exit-status p))
+         (setq my/sysinfo-string
+               ;; mode-line format では % が制御文字になるため %% にエスケープ
+               (replace-regexp-in-string
+                "%" "%%"
+                (string-trim
+                 (with-current-buffer (process-buffer p)
+                   (buffer-string)))))
+         (force-mode-line-update t))
+       (when (buffer-live-p (process-buffer p))
+         (kill-buffer (process-buffer p)))))))
+
+;; 起動 1 秒後に初回実行、以降 10 秒ごとに更新
+(run-with-timer 1 10 #'my/sysinfo-update)
 #+end_src
 
 *** ポップアップ
@@ -295,7 +624,25 @@ claude-agent-acp など =/opt/homebrew/bin= にインストールされるツー
 #+begin_src emacs-lisp :tangle yes
 (leaf beacon
   :ensure t
+  :custom
+  ;; agent-shell-mode / viewport は mode 名でブロック。
+  ;; diff バッファは agent-shell-diff-mode を一度設定しても
+  ;; diff-no-select (diff.el) が (diff-mode) を呼び直して
+  ;; major-mode を上書きするため mode 名では catch できない。
+  ;; 下の predicate でバッファ名ベースでブロックする。
+  ((beacon-dont-blink-major-modes . '(agent-shell-mode
+                                      agent-shell-viewport-view-mode
+                                      agent-shell-viewport-edit-mode)))
   :config
+  (defun my/beacon-skip-agent-shell-diff ()
+    "agent-shell 由来の diff バッファで beacon を抑止する。
+agent-shell-diff の diff バッファは ---/+++/@@ を隠す overlay が大量にあり、
+beacon--visual-current-column → vertical-motion が事実上停止する。"
+    (let ((name (buffer-name)))
+      (and name (string-prefix-p "*agent-shell-diff" name))))
+  (with-eval-after-load 'beacon
+    (add-hook 'beacon-dont-blink-predicates
+              #'my/beacon-skip-agent-shell-diff))
   (when (display-graphic-p)
     (beacon-mode 1))
   (add-hook 'after-make-frame-functions
@@ -347,11 +694,16 @@ migemoを使い、ローマ字で漢字など検索できるようにする。
   :custom
   (migemo-command . "cmigemo")
   (migemo-options . '("-q" "--emacs"))
-  (migemo-dictionary . "/opt/homebrew/share/migemo/utf-8/migemo-dict")
   (migemo-user-dictionary . nil)
   (migemo-regex-dictionary . nil)
   (migemo-coding-system . 'utf-8-unix)
   :config
+  ;; AS: /opt/homebrew, Intel: /usr/local どちらでも辞書を解決する
+  (setq migemo-dictionary
+        (expand-file-name "share/migemo/utf-8/migemo-dict"
+                          (or (getenv "HOMEBREW_PREFIX")
+                              (cl-find-if #'file-directory-p
+                                          '("/opt/homebrew" "/usr/local")))))
   (migemo-init)
   (with-eval-after-load 'skk
     (setq skk-isearch-start-mode 'utf-8)))
@@ -359,33 +711,160 @@ migemoを使い、ローマ字で漢字など検索できるようにする。
 
 ** agent-shell
 
-Claude Code を Emacs から呼び出す。=C-c A= で起動し、スクリーンショットやクリップボード画像も送信できる。
+Claude Code を Emacs 内から対話的に呼び出すパッケージ。
+Anthropic API の認証は =:login t= によりシステムのキーチェーンを使う。
+
+| キー | 動作 |
+|------|------|
+| =C-c A= | agent-shell バッファを開く |
+| =C-c s= | スクリーンショットを送信 |
+| =C-c i= | クリップボードの画像を送信 |
+| =C-c TAB= | 補完を手動起動 (=completion-at-point=) |
+| =TAB= / =S-TAB= | 次/前の項目へ移動 (=agent-shell-next/previous-item=) |
+
+*補完について*: =agent-shell-file-completion-enabled= が =t= のとき
+=agent-shell-completion-mode= が自動で有効になり、=@= でプロジェクトファイル、
+=/= でエージェントのスラッシュコマンド (ACP から取得できた場合) を補完する。
+=@= / =/= を行頭か空白の直後に打つと自動でポップアップ (corfu) が出る。
+途中から呼びたいときや出ないときは =C-c TAB= で手動起動する。
+
+agent-shell-mode では Evil の insert モードを使わず emacs-state で動作させる。
+
+*SKK との併用*: SKK の変換中 (▽/▼) に =RET= を押すと、送信せずに確定だけ行う
+(=skk-egg-like-newline= と同じ挙動)。もう一度 =RET= で送信される。
 
 #+begin_src emacs-lisp :tangle yes
+(defcustom my/agent-shell-otel-endpoint
+  (or (getenv "OTEL_EXPORTER_OTLP_ENDPOINT") "http://localhost:4318")
+  "agent-shell の OTel テレメトリ転送先 (OTLP コレクタの endpoint)。
+環境変数 OTEL_EXPORTER_OTLP_ENDPOINT があればそれを、無ければ
+ローカルの langfuse コレクタ (localhost:4318) にフォールバックする。"
+  :type 'string
+  :group 'agent-shell)
+
+(defun my/agent-shell-project-name ()
+  "現在の `default-directory' から git リポジトリ名(トップ階層の basename)を返す。
+git 管理外なら default-directory の basename にフォールバックする。"
+  (let ((root (or (locate-dominating-file default-directory ".git")
+                  default-directory)))
+    (file-name-nondirectory (directory-file-name (expand-file-name root)))))
+
+(defun my/agent-shell-make-environment ()
+  "agent-shell(claude-agent-acp) に渡す環境変数を生成する。
+OTEL_RESOURCE_ATTRIBUTES に service.namespace と、セッションのディレクトリから
+導出した project.name を動的に付与する。これにより Grafana の Project フィルタで
+リポジトリ単位に分解できる。
+CLAUDE_CODE_DISABLE_1M_CONTEXT で 1M コンテキストへの自動昇格を止める
+(有効のままだと長い会話で 429 \"Usage credits required for 1M context\" になる)。"
+  (agent-shell-make-environment-variables
+   ;; 長い会話になると SDK が 1M コンテキスト (context-1m beta) に切り替えるが、
+   ;; usage credits を有効にしていないアカウントでは 429 で落ちる。
+   ;; 200K の標準コンテキスト + auto-compact に固定する。
+   "CLAUDE_CODE_DISABLE_1M_CONTEXT" "1"
+   "CLAUDE_CODE_ENABLE_TELEMETRY" "1"
+   "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA" "1"
+   "OTEL_METRICS_EXPORTER" "otlp"
+   "OTEL_LOGS_EXPORTER" "otlp"
+   "OTEL_TRACES_EXPORTER" "otlp"
+   "OTEL_EXPORTER_OTLP_PROTOCOL" "http/protobuf"
+   "OTEL_EXPORTER_OTLP_ENDPOINT" my/agent-shell-otel-endpoint
+   "OTEL_METRIC_EXPORT_INTERVAL" "10000"
+   "OTEL_LOGS_EXPORT_INTERVAL" "5000"
+   "OTEL_RESOURCE_ATTRIBUTES"
+   (format "service.namespace=emacs-agent-shell,project.name=%s"
+           (my/agent-shell-project-name))))
+
+(defun my/agent-shell-refresh-environment (&rest _)
+  "agent-shell 起動直前に、現在のバッファのリポジトリ名で環境を組み直す。"
+  (setq agent-shell-anthropic-claude-environment (my/agent-shell-make-environment)))
+
+(defun my/agent-shell-skk-kakutei-before-submit (orig &rest args)
+  "SKK の変換中 (▽/▼) なら送信せずに確定だけ行う。
+ddskk は `comint-send-input' を :around advice でラップしており、
+`skk-egg-like-newline' が non-nil だと変換中の RET では本体を呼ばない。
+すると shell-maker の `comint-input-sender' が走らず入力が nil のまま
+`shell-maker-submit' に渡り \"Missing input\" エラーになるため、
+ここで先に確定して egg 風の挙動 (RET は確定のみ) に揃える。"
+  (if (bound-and-true-p skk-henkan-mode)
+      (progn
+        (skk-kakutei)
+        (unless (bound-and-true-p skk-egg-like-newline)
+          (apply orig args)))
+    (apply orig args)))
+
 (leaf agent-shell
   :ensure t
+  :custom
+  ;; @ (ファイル) / / (スラッシュコマンド) の補完を自動で有効化
+  (agent-shell-file-completion-enabled . t)
   :bind
   (("C-c A" . agent-shell)
    (:agent-shell-mode-map
     ("C-c s" . agent-shell-send-screenshot)
-    ("C-c i" . agent-shell-send-clipboard-image)))
+    ("C-c i" . agent-shell-send-clipboard-image)
+    ;; TAB は項目移動に割当済みのため、補完の手動起動は C-c TAB に割り当てる
+    ("C-c TAB" . completion-at-point)))
   :hook
   (agent-shell-mode-hook . (lambda ()
                              (when (fboundp 'evil-emacs-state)
                                (evil-emacs-state))
-			     (display-line-numbers-mode -1)))
+			     (display-line-numbers-mode -1)
+                             (when (and (boundp 'skk-mode) skk-mode)
+                               (skk-mode -1))))
   :config
   (setq agent-shell-anthropic-authentication
         (agent-shell-anthropic-make-authentication :login t))
   (setq agent-shell-preferred-agent-config
-        (agent-shell-anthropic-make-claude-code-config)))
+        (agent-shell-anthropic-make-claude-code-config))
+  ;; OTel テレメトリを有効化し、claude-agent-acp プロセスから CLI と同じ
+  ;; OTLP コレクタ経由で langfuse にトークン利用量を転送する。
+  ;; 転送先は `my/agent-shell-otel-endpoint' で切り替え可能。その他の値は
+  ;; .claude/settings.json の env と揃える。ここで渡した環境変数は acp 側で
+  ;; process-environment に prepend されるため、GUI 起動の Emacs でも確実に効く。
+  ;; OTEL_RESOURCE_ATTRIBUTES で CLI 由来のスパンと区別できるようタグ付けする。
+  (setq agent-shell-anthropic-claude-environment (my/agent-shell-make-environment))
+  ;; agent-shell 起動直前に、そのバッファのリポジトリ名で project.name を付け直す。
+  ;; （C-c A で起動したバッファの default-directory を基準にする）
+  (advice-add 'agent-shell :before #'my/agent-shell-refresh-environment)
+  ;; SKK 変換中の RET で "Missing input" になるのを防ぐ
+  (advice-add 'agent-shell-submit :around #'my/agent-shell-skk-kakutei-before-submit)
+  (with-eval-after-load 'evil-collection-agent-shell
+    (define-key agent-shell-mode-map "v"
+                evil-collection-agent-shell-permission-view-diff)
+    (define-key agent-shell-mode-map "y"
+                evil-collection-agent-shell-permission-allow-once)
+    (define-key agent-shell-mode-map "!"
+                evil-collection-agent-shell-permission-allow-always)))
 #+end_src
 
 ** Evil モード
 
-Vim キーバインドを evil で使う。挿入モードでも Emacs キーバインドを維持する。
-=evil-want-keybinding nil= は =evil-collection= とセットで使う設定。
-=evil-collection= が各モード（dired, magit 等）の Evil キーバインドを提供する。
+Vim キーバインドを evil で使う。挿入モードでも Emacs の基本キーバインドを維持する。
+
+*設定方針*:
+- =evil-want-keybinding nil= は必ず =evil-collection= とセットで使う（単独では各モードの設定が欠ける）
+- =evil-collection= が dired / magit / etc. の Evil キーバインドを補完する
+- 挿入モードでは =C-p/n/b/f/a/e/d/h/k= など Emacs の移動・編集キーを優先する
+
+*Emacs state で起動するモード*（Evil キーバインドを持ち込まない）:
+=vterm-mode=, =dired-mode=, =magit-mode=, =ghostel-mode=, =agent-shell-mode=, =agent-shell-diff-mode=, =neotree-mode=, =xwidget-webkit-mode=
+
+*カスタムコマンド*:
+| コマンド | 説明 |
+|---------|------|
+| =my/kill-region-or-backward-kill-word= | リージョン選択中は =kill-region=、それ以外は =backward-kill-word= |
+| =my/kill-ring-save-region= | リージョンまたは evil visual 選択をコピー |
+
+*evil-collection について*:
+=evil-collection-unimpaired-mode= はデフォルトで有効になるが、
+=customize-set-variable= 経由での無効化は新バージョンで内部変数
+=evil-collection-unimpaired-mode--set-explicitly= が存在せずエラーになる。
+そのため =(evil-collection-unimpaired-mode -1)= の直接呼び出しで無効化している。
+
+=dashboard= 20260402 以降、=dashboard-mode-map= のキーに named symbol ではなく anonymous lambda
+が直接バインドされるようになった。=evil-collection-dashboard-setup-jump-commands= が内部で
+=(symbol-function (lookup-key ...))= を呼ぶため =wrong-type-argument: symbolp= が発生し
+daemon 起動が失敗する。=:override= advice で =lookup-key= の結果をそのまま渡す版に差し替えることで回避する。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf evil
@@ -396,16 +875,25 @@ Vim キーバインドを evil で使う。挿入モードでも Emacs キーバ
   (evil-want-C-u-scroll . t)
   :config
   (evil-mode 1)
-  (dolist (mode '(vterm-mode dired-mode magit-mode imenu-list-major-mode eat-mode agent-shell-mode))
+  (dolist (mode '(vterm-mode dired-mode magit-mode imenu-list-major-mode ghostel-mode agent-shell-mode agent-shell-diff-mode neotree-mode xwidget-webkit-mode))
     (evil-set-initial-state mode 'emacs)))
 
 (leaf evil-collection
   :ensure t
   :after evil
-  :custom
-  (evil-collection-unimpaired-mode . nil)
   :config
+  ;; dashboard のキーバインドが anonymous lambda のため symbol-function が失敗する問題を回避
+  ;; evil-collection-dashboard-setup-jump-commands を安全な版に差し替える
+  (advice-add 'evil-collection-dashboard-setup-jump-commands :override
+              (lambda (&rest _)
+                (evil-collection-define-key 'normal 'dashboard-mode-map
+                  "r" (lookup-key dashboard-mode-map "r")
+                  "m" (lookup-key dashboard-mode-map "m")
+                  "p" (lookup-key dashboard-mode-map "p")
+                  "a" (lookup-key dashboard-mode-map "a")
+                  "e" (lookup-key dashboard-mode-map "e"))))
   (evil-collection-init)
+  (evil-collection-unimpaired-mode -1)
   (defun my/kill-region-or-backward-kill-word ()
     "リージョンが選択されていれば切り取り、そうでなければ単語を後退削除する。"
     (interactive)
@@ -450,6 +938,7 @@ Vim キーバインドを evil で使う。挿入モードでも Emacs キーバ
   (evil-define-key 'insert 'global (kbd "C-y") #'yank)
   (evil-define-key 'insert 'global (kbd "M-d") #'kill-word)
   (evil-define-key 'insert 'global (kbd "C-g") #'evil-normal-state)
+  (evil-define-key 'insert 'global (kbd "C-v") #'scroll-up-command)
   ;; normal/motion モードでも C-n/C-p を evil-paste-pop-next から上書き
   (evil-define-key '(normal motion) 'global (kbd "C-n") #'next-line)
   (evil-define-key '(normal motion) 'global (kbd "C-p") #'previous-line)
@@ -460,77 +949,207 @@ Vim キーバインドを evil で使う。挿入モードでも Emacs キーバ
   (evil-define-key '(normal insert motion visual) 'global (kbd "<C-tab>") #'hs-toggle-hiding))
 #+end_src
 
+** クリップボード連携
+
+ターミナル版 Emacs（=emacs -nw= / =emacsclient -nw=）には macOS の
+システムクリップボードとの連携が標準では存在しない。そのため
+=C-y= は Emacs 内部の kill-ring からしか取り出せず、ターミナルや
+他アプリでコピーした内容と一致しない。
+
+macOS の =pbcopy= / =pbpaste= を =interprogram-cut-function= /
+=interprogram-paste-function= に割り当てて kill-ring とシステム
+クリップボードを双方向に同期する。これにより =C-y=（=yank= /
+=isearch-yank-kill=）が常にシステムクリップボードを反映する。
+
+GUI フレームでは Emacs が標準でクリップボードを扱うため設定しない。
+
+#+begin_src emacs-lisp :tangle yes
+(when (and (eq system-type 'darwin)
+           (not (display-graphic-p))
+           (executable-find "pbcopy"))
+  (defun my/pbcopy (text &optional _push)
+    "TEXT を macOS のシステムクリップボードへ送る."
+    (let ((process-connection-type nil)
+          (default-directory "~"))
+      (let ((proc (start-process "pbcopy" nil "pbcopy")))
+        (process-send-string proc text)
+        (process-send-eof proc))))
+  (defun my/pbpaste ()
+    "macOS のシステムクリップボードの内容を返す."
+    (let ((default-directory "~"))
+      (shell-command-to-string "pbpaste")))
+  (setq interprogram-cut-function #'my/pbcopy)
+  (setq interprogram-paste-function #'my/pbpaste))
+#+end_src
+
 ** isearch
 
 isearch 中のナビゲーションとクリップボード貼り付けを設定する。
+
+Evil の =emulation-mode-map-alists= は =minor-mode-map-alist= より優先度が高いため、
+=:bind= だけでは isearch 中の =C-y= が Evil の =evil-scroll-line-up= に奪われる。
+=evil-define-key= で明示的に登録することで Evil 経由でも確実に動作させる。
+
+| キー | 動作 |
+|------|------|
+| =C-n= | 次の候補へ |
+| =C-b= | 前の候補へ |
+| =C-y= | kill-ring から貼り付け |
+| =M-y= | kill-ring を遡って貼り付け |
+| =s-v= | システムクリップボードから貼り付け |
 
 #+begin_src emacs-lisp :tangle yes
 (defun my/isearch-yank-clipboard ()
   "システムクリップボードまたは kill-ring の内容を isearch に貼り付ける."
   (interactive)
   (isearch-yank-string
-   (or (gui-get-selection 'CLIPBOARD 'UTF8_STRING)
+   (or (and (display-graphic-p)
+            (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
        (current-kill 0 t))))
 
 (leaf isearch
   :doc "isearch 中の次／前候補ナビゲーション"
   :bind
   (:isearch-mode-map
-   ;; C-n: 次のヒットへ / C-b: 前のヒットへ
    ("C-n" . isearch-repeat-forward)
    ("C-b" . isearch-repeat-backward)
-   ;; evil の C-y 上書きに対して明示的に kill-ring から貼り付け
    ("C-y" . isearch-yank-kill)
-   ;; Cmd+V でシステムクリップボードから貼り付け
-   ("s-v" . my/isearch-yank-clipboard)))
+   ("M-y" . isearch-yank-pop-only)
+   ("s-v" . my/isearch-yank-clipboard))
+  :config
+  ;; Evil の emulation-mode-map-alists は minor-mode-map-alist より優先度が高いため、
+  ;; :bind だけでは C-y が evil-scroll-line-up に奪われる。
+  ;; evil-define-key で isearch-mode-map に登録することで Evil 経由でも確実に動作させる。
+  (with-eval-after-load 'evil
+    (evil-define-key '(normal emacs) isearch-mode-map
+      (kbd "C-y") #'isearch-yank-kill
+      (kbd "M-y") #'isearch-yank-pop-only)))
+#+end_src
+
+** ファイルツリー
+
+[[https://github.com/jaypei/emacs-neotree][neotree]] で左サイドにディレクトリツリーを表示する。
+
+=my/neotree-toggle= は =vc-root-dir= で VCS ルート（Git root 等）を検出し、
+あればそこを、なければカレントディレクトリを開く。
+
+| キー | 動作 |
+|------|------|
+| =C-c d= | ファイルツリーをトグル |
+
+#+begin_src emacs-lisp :tangle yes
+(defun my/neotree-toggle ()
+  "Toggle neotree. VCS root があればそこを、なければ current directory を開く."
+  (interactive)
+  (require 'neotree)
+  (if (neo-global--window-exists-p)
+    (neotree-hide)
+    (neotree-dir (or (vc-root-dir) default-directory))))
+
+(leaf neotree
+  :ensure t
+  :bind
+  (("C-c d" . my/neotree-toggle))
+  :custom
+  (neo-smart-open . t)
+  (neo-window-width . 30)
+  (neo-show-hidden-files . nil)
+  (neo-autorefresh . t))
 #+end_src
 
 ** ターミナル
 
-eat を使う。
+[[https://github.com/dakra/ghostel][ghostel]] をメインのターミナルとして使う。
+libghostty-vt（Ghostty ターミナルの VT エンジン）で動くネイティブモジュール式の
+ターミナルエミュレータで、初回起動時にネイティブモジュールを自動ダウンロードする。
+
+*起動モード*:
+ghostel は既定で =ghostel-semi-char-mode= で起動するため、eat のような
+起動フックでのモード切り替えは不要。
+
+*入力モード* (eat 由来の慣習を踏襲):
+| モード | 切り替え | 説明 |
+|--------|---------|------|
+| semi-char (既定) | =C-c C-j= | =ghostel-keymap-exceptions= 以外のキーは端末へ送信 |
+| char | =C-c M-d= | 全キーを端末へ送信 (=M-RET= で復帰) |
+| line | =C-c C-l= | =M-x shell= 相当。行単位で送信 |
+| emacs | =C-c C-e= | read-only な端末上を Emacs キーで移動 |
+| copy | =C-c C-t= | 出力を凍結してテキスト選択 |
+
+*Evil との統合*:
+ghostel-mode では =evil-emacs-state= を使う。
+char-mode / semi-char-mode では Evil のキーバインドと端末のエスケープシーケンスが衝突するため。
+
+*補完ポップアップの抑制*:
+=global-corfu-mode= により全バッファで corfu が有効だが、ターミナルでは入力ごとに
+自動補完ポップアップが出て邪魔になるため、=ghostel-mode-hook= で =corfu-auto= を
+バッファローカルに =nil= にして抑制する。
+
+*日本語入力 (SKK)*:
+=ghostel-ime-mode= が入力メソッドのコミット (バッファ挿入) を PTY へ転送する。
+eat には無い機能で、これにより SKK 等の日本語入力が端末へ渡る。
+バッファは =inhibit-read-only= を local に有効化して変換中の挿入を許可する。
+
+| キー | 動作 |
+|------|------|
+| =C-c t= | ghostel ターミナルを開く |
+| =C-h= | Backspace 送信（DEL 文字を送信） |
+| =M-h= | 前のウィンドウへ移動 |
+| =M-l= | 次のウィンドウへ移動 |
+| =M-z= | ウィンドウズームトグル |
+| =C-x o= | ace-window |
+| =C-c C-j= | semi-char-mode へ切り替え (既定) |
 
 #+begin_src emacs-lisp :tangle yes
-(leaf eat
+(leaf ghostel
   :ensure t
-  :bind (("C-c t" . eat))
+  :bind (("C-c t" . ghostel))
   :custom
-  (eat-kill-buffer-on-exit . t)
-  (eat-enable-mouse . t)
+  (ghostel-kill-buffer-on-exit . t)
 
   :defun
-  (ins-eat-skk-settings)
-  (eat-reload-all-keymaps)
+  (ins-ghostel-skk-settings)
 
   :config
-  (add-hook 'eat-mode-hook #'ins-eat-skk-settings)
+  ;; 入力メソッド (SKK 等) のコミットを PTY へ転送する拡張。
+  ;; ghostel-ime は ghostel パッケージに同梱。
+  (require 'ghostel-ime nil t)
 
-  (with-eval-after-load 'eat
-    (define-key eat-mode-map (kbd "C-h") (lambda ()
-                                           (interactive)
-                                           (eat-self-input 1 ?\177)))
-    (define-key eat-mode-map "\eh" #'previous-multiframe-window)
-    (define-key eat-mode-map "\el" #'next-multiframe-window)
-    (define-key eat-mode-map (kbd "M-z") #'my/toggle-zoom-window)
-    (define-key eat-mode-map (kbd "C-x o") #'ace-window)
-    (define-key eat-semi-char-mode-map "\eh" #'previous-multiframe-window)
-    (define-key eat-semi-char-mode-map "\el" #'next-multiframe-window)
-    (define-key eat-mode-map (kbd "C-c C-j") #'eat-semi-char-mode))
+  (with-eval-after-load 'ghostel
+    ;; C-h でターミナルへ Backspace(DEL) を送信 (eat の eat-self-input 1 ?\177 相当)
+    (define-key ghostel-semi-char-mode-map (kbd "C-h")
+                (lambda () (interactive) (ghostel-send-string "\177")))
+    ;; ウィンドウ移動
+    (define-key ghostel-semi-char-mode-map (kbd "M-h") #'previous-multiframe-window)
+    (define-key ghostel-semi-char-mode-map (kbd "M-l") #'next-multiframe-window)
+    (define-key ghostel-semi-char-mode-map (kbd "M-z") #'my/toggle-zoom-window)
+    (define-key ghostel-semi-char-mode-map (kbd "C-x o") #'ace-window)
+    ;; C-c C-j は ghostel-mode-map に既定で ghostel-semi-char-mode が割当済み
+    )
 
   (with-eval-after-load 'evil
-    (evil-set-initial-state 'eat-mode 'emacs))
+    (evil-set-initial-state 'ghostel-mode 'emacs))
 
-  (defun ins-eat-skk-settings ()
+  (defun ins-ghostel-skk-settings ()
     (when (fboundp 'evil-emacs-state)
-      (evil-emacs-state)))
+      (evil-emacs-state))
+    ;; 入力メソッドのコミットを PTY へ転送
+    (when (fboundp 'ghostel-ime-mode)
+      (ghostel-ime-mode 1))
+    ;; SKK を有効化
+    (when (fboundp 'skk-mode)
+      (skk-mode 1)))
 
-  :hook (eat-mode-hook . (lambda ()
-                           (setq-local inhibit-read-only t)
-                           (setq-local scroll-margin 0)
-                           (display-line-numbers-mode -1)
-                           (when (fboundp 'evil-emacs-state)
-                                          (evil-emacs-state))
-                           ))
-  )
+  :hook (ghostel-mode-hook . (lambda ()
+                               (setq-local inhibit-read-only t)
+                               (setq-local scroll-margin 0)
+                               ;; ターミナルでは corfu の自動補完ポップアップを抑制する。
+                               ;; corfu-mode 自体を切っても global-corfu-mode が
+                               ;; after-change-major-mode-hook で再度オンにするため、
+                               ;; corfu-auto をバッファローカルで nil にする。
+                               (setq-local corfu-auto nil)
+                               (display-line-numbers-mode -1)
+                               (ins-ghostel-skk-settings))))
 #+end_src
 
 ** 編集
@@ -551,6 +1170,7 @@ SKKで入力する。入力方式は、AZIKにする。
   :init
   (defvar dired-bind-jump nil) ; dired-xに `C-x C-j` が奪われてしまうので対処
   :custom
+  (skk-preload                        . t) ; 起動時にSKK辞書をプリロード
   (skk-use-azik                      . t) ; AZIKを使用
   (skk-azik-keyboard-type            . 'jp106)
   (skk-server-host                   . "localhost")
@@ -565,15 +1185,201 @@ SKKで入力する。入力方式は、AZIKにする。
   (skk-isearch-start-mode            . 'latin)
   (skk-henkan-okuri-strictly         . nil)
   (skk-process-okuri-early           . nil)
-  (skk-status-indicator              . 'minior-mode))
+  (skk-status-indicator              . 'minor-mode))
+#+end_src
+
+*** Evil insert state からの離脱時に ▽ モードを確定する
+
+evil の insert state から normal state に抜けるとき、SKK が ▽（見出し語入力）
+モードのまま残ると、内部状態とバッファ表示がずれて以下の不具合が再現する:
+
+- バッファ上の ▽ マーカー文字がカーソル移動や編集で消える
+- 次に Shift キーで henkan を開始しようとすると =既に▽モードに入っています=
+  というエラーが出て入力できなくなる
+
+evil-insert-state-exit-hook で =skk-kakutei= を呼び、insert state を抜ける時点で
+未確定の ▽ 入力を確定 (= ▽ モードを解除) して状態を整合させる。
+
+#+begin_src emacs-lisp :tangle yes
+(with-eval-after-load 'evil
+  (with-eval-after-load 'skk
+    (add-hook 'evil-insert-state-exit-hook
+              (lambda ()
+                (when (and (bound-and-true-p skk-mode)
+                           (eq skk-henkan-mode 'on))
+                  (skk-kakutei))))))
+#+end_src
+
+*** ▽/▼ マーカー不整合時の自動復旧
+
+SKK は ▽/▼ をバッファ上の実文字として挿入し、それを basis に
+=skk-henkan-mode= 等の internal state を持つ。=C-h= や =C-w=、undo、yank
+などの編集操作で ▽/▼ がバッファから消えると state だけ残り、
+次の入力で次のいずれかのエラーで入力が完全に止まる:
+
+- =既に▽モードに入っています= (skk-set-henkan-point-subr 由来)
+- =▽がありません= (skk-change-marker 由来)
+
+evil-insert-state-exit-hook は state 遷移時にしか発火しないため、
+insert state 内で完結する編集ではこの不整合を拾えない。脱出弁として、
+これらのエラーが発生した瞬間に SKK の internal state を強制リセットし、
+=Backtrace= ではなくミニバッファのメッセージで再入力を促す。
+
+#+begin_src emacs-lisp :tangle yes
+(with-eval-after-load 'skk
+  (defun my/skk-recover-on-state-mismatch (orig-fun &rest args)
+    "ORIG-FUN 実行中に ▽/▼ マーカー不整合エラーが起きたら状態を復旧する."
+    (condition-case err
+        (apply orig-fun args)
+      (error
+       (let ((msg (error-message-string err)))
+         (if (string-match-p
+              "\\(?:▽\\|▼\\)がありません\\|既に▽モードに入っています"
+              msg)
+             (progn
+               (setq skk-henkan-mode nil
+                     skk-okuri-char nil
+                     skk-okurigana nil
+                     skk-henkan-key nil
+                     skk-henkan-list nil
+                     skk-henkan-count 0)
+               (when (and (boundp 'skk-henkan-start-point)
+                          (markerp skk-henkan-start-point))
+                 (set-marker skk-henkan-start-point nil))
+               (when (and (boundp 'skk-henkan-end-point)
+                          (markerp skk-henkan-end-point))
+                 (set-marker skk-henkan-end-point nil))
+               (message "SKK: ▽/▼ 状態の不整合を復旧しました。もう一度入力してください。"))
+           (signal (car err) (cdr err)))))))
+
+  (dolist (fn '(skk-start-henkan skk-abbrev-mode skk-insert))
+    (advice-add fn :around #'my/skk-recover-on-state-mismatch)))
+#+end_src
+
+*** SKK 状態インジケータ
+
+SKK の入力状態を 2 箇所に表示する。
+
+1. *doom-modeline*: 通常バッファのモードラインに常時表示
+2. *ミニバッファ*: プロンプト末尾にオーバーレイで表示
+   （=skk-status-indicator= が =minor-mode= のままだと
+   =doom-modeline-minor-modes= がデフォルト nil のため表示されないため）
+
+| 表示 | 状態 | 色 |
+|------|------|----|
+| =[かな]= | ひらがなモード | 紫 |
+| =[カナ]= | カタカナモード | 緑 |
+| =[英数]= | 英数モード | 青 |
+
+#+begin_src emacs-lisp :tangle yes
+;; SKK 状態文字列を返すヘルパー (BUF で評価)
+(defun my/skk-mode-string-in (buf)
+  "BUF の SKK 状態文字列。SKK 無効時は nil."
+  (with-current-buffer buf
+    (cond
+     ((not (bound-and-true-p skk-mode)) nil)
+     ((bound-and-true-p skk-katakana)
+      (propertize "[カナ]" 'face '(:family "HackGen Console NF" :foreground "#98be65" :weight bold)))
+     ((bound-and-true-p skk-ascii-mode)
+      (propertize "[英数]" 'face '(:family "HackGen Console NF" :foreground "#51afef" :weight bold)))
+     (t
+      (propertize "[かな]" 'face '(:family "HackGen Console NF" :foreground "#c678dd" :weight bold))))))
+
+;; ① doom-modeline セグメントを定義し main modeline の右端に追加
+(with-eval-after-load 'doom-modeline
+  (doom-modeline-def-segment my/skk-indicator
+    "SKK の入力状態."
+    (my/skk-mode-string-in (current-buffer)))
+
+  (doom-modeline-def-segment my/sysinfo-segment
+    "CPU / メモリ / ディスク使用率."
+    (when (and (doom-modeline--active)
+               (not (string-empty-p my/sysinfo-string)))
+      (concat " "
+              (propertize my/sysinfo-string
+                          'face 'doom-modeline-buffer-minor-mode)
+              " ")))
+
+  (doom-modeline-def-modeline 'main
+    '(eldoc bar workspace-name window-number modals matches follow
+            buffer-info remote-host buffer-position word-count parrot selection-info)
+    '(compilation objed-state my/skk-indicator my/sysinfo-segment misc-info
+                  persp-name battery grip irc mu4e gnus github debug repl lsp
+                  minor-modes input-method indent-info buffer-encoding
+                  major-mode process vcs check time)))
+
+;; ② ミニバッファ: プロンプト末尾 (minibuffer-prompt-end) にオーバーレイ
+;;    呼び出し元バッファの SKK 状態を minibuffer-selected-window 経由で参照
+(defvar my/skk-minibuffer-overlay nil)
+
+(defun my/skk-minibuffer-update ()
+  (when (overlayp my/skk-minibuffer-overlay)
+    (let* ((win (minibuffer-selected-window))
+           (buf (and win (window-buffer win)))
+           (str (cond
+                 ;; ミニバッファ内で SKK が有効な場合はそちらを優先
+                 ((bound-and-true-p skk-mode)
+                  (my/skk-mode-string-in (current-buffer)))
+                 ;; 呼び出し元バッファの状態を参照
+                 (buf (my/skk-mode-string-in buf)))))
+      (overlay-put my/skk-minibuffer-overlay
+                   'before-string
+                   (if str (concat " " str) "")))))
+
+(add-hook 'minibuffer-setup-hook
+          (lambda ()
+            (let ((pos (minibuffer-prompt-end)))
+              (setq my/skk-minibuffer-overlay
+                    (make-overlay pos pos nil t t)))
+            (my/skk-minibuffer-update)
+            (add-hook 'post-command-hook #'my/skk-minibuffer-update nil t)))
+
+(add-hook 'minibuffer-exit-hook
+          (lambda ()
+            (when (overlayp my/skk-minibuffer-overlay)
+              (delete-overlay my/skk-minibuffer-overlay))
+            (setq my/skk-minibuffer-overlay nil)))
+#+end_src
+
+*** 絵文字入力
+
+Emacs 29+ 組み込みの =emoji.el= と ddskk の絵文字辞書を組み合わせて絵文字を入力する。
+
+*インタラクティブ検索*: =C-c E= で名前を入力して絵文字を挿入する。SKK を有効にした状態でも使用可能。
+
+*SKK ネイティブ変換*: =SKK-JISYO.emoji.utf8= を配置すると、SKK のスペース変換で絵文字が候補として出る。
+以下のコマンドでダウンロードする:
+
+#+begin_example
+curl -o ~/.emacs.d/SKK-JISYO.emoji.utf8 \
+  https://raw.githubusercontent.com/uasi/skk-emoji-jisyo/master/SKK-JISYO.emoji.utf8
+#+end_example
+
+| キー | コマンド | 説明 |
+|------|---------|------|
+| =C-c E= | =emoji-search= | 名前で絵文字を検索して挿入 |
+
+#+begin_src emacs-lisp :tangle yes
+;; emoji.el (Emacs 29+ 組み込み): C-c E で検索・挿入
+(global-set-key (kbd "C-c E") #'emoji-search)
+
+;; SKK 絵文字辞書: ~/.emacs.d/SKK-JISYO.emoji.utf8 が存在する場合に自動ロード
+(with-eval-after-load 'skk
+  (let ((emoji-jisyo (expand-file-name "SKK-JISYO.emoji.utf8" user-emacs-directory)))
+    (when (file-exists-p emoji-jisyo)
+      (add-to-list 'skk-search-prog-list
+                   `(skk-search-jisyo-file ,emoji-jisyo 0 t)
+                   t))))
 #+end_src
 
 *** 選択範囲の拡大
 
-`C-.` で、選択している領域を広げていく。
+[[https://github.com/magnars/expand-region.el][expand-region]] で =C-.= を押すたびに選択範囲を意味単位で広げていく。
+単語 → 文字列 → 式 → 行 → 関数 … の順に拡大する。
 
-- [expand-region](https://github.com/magnars/expand-region.el)
-- [expand-region.elの紹介](https://syohex.hatenablog.com/entry/20120117/1326814127)
+| キー | 動作 |
+|------|------|
+| =C-.= | 選択範囲を広げる |
 
 #+begin_src emacs-lisp :tangle yes
 (leaf expand-region
@@ -584,10 +1390,9 @@ SKKで入力する。入力方式は、AZIKにする。
 
 *** 括弧などの領域
 
-puniにより、括弧の閉じ、開き部分を簡潔に扱えるようにする。
-
-- [puni](https://github.com/AmaiKinono/puni)
-- [Puni の汎用 Structured editing は現代エディタの標準機能](https://apribase.net/2024/06/17/emacs-puni/)
+[[https://github.com/AmaiKinono/puni][puni]] により Structured Editing（括弧対応を壊さない編集）を有効にする。
+括弧の対応を維持しながら kill / slurp / barf などの操作が行える。
+smartparens の代替として軽量に動作する。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf puni
@@ -595,9 +1400,42 @@ puniにより、括弧の閉じ、開き部分を簡潔に扱えるようにす�
   :global-minor-mode puni-global-mode)
 #+end_src
 
+*** 括弧の自動補完 (smartparens)
+
+[[https://github.com/Fuco1/smartparens][smartparens]] で括弧・クォートを入力したとき自動で閉じる。
+=smartparens-config= により各言語向けのデフォルト設定が有効になる。
+
+org-mode では ='= と =`= の自動補完を無効化する（org 記法と衝突するため）。
+
+#+begin_src emacs-lisp :tangle yes
+(leaf smartparens
+  :ensure t
+  :hook
+  ((prog-mode-hook . smartparens-mode)
+   (org-mode-hook  . smartparens-mode))
+  :config
+  (require 'smartparens-config)
+  (sp-with-modes 'org-mode
+    (sp-local-pair "'" nil :actions nil)
+    (sp-local-pair "`" nil :actions nil)))
+#+end_src
+
 *** スマート改行（括弧展開）
 
-括弧の内側でEnterを押したとき、カーソルをインデントした新しい行に置き、閉じ括弧をその下の適切な位置に移動する。prog-mode でキーバインドを設定する。
+括弧の内側で Enter を押したとき、VSCode や JetBrains と同様に括弧を展開してインデントする。
+
+例：
+#+begin_example
+// 入力前
+function foo() {|}
+
+// Enter 後
+function foo() {
+  |
+}
+#+end_example
+
+対応する括弧ペア: ={}=, =()=, =[]=。prog-mode の全バッファで有効。
 
 #+begin_src emacs-lisp :tangle yes
 (defun my/newline-and-indent-pair ()
@@ -627,9 +1465,15 @@ puniにより、括弧の閉じ、開き部分を簡潔に扱えるようにす�
 
 *** ミニバッファの補完
 
-verticoを使いミニバッファの補完をする。
+[[https://github.com/minad/vertico][vertico]] でミニバッファ補完を縦方向のリストで表示する。
+ivy / helm の代替として軽量で標準 API に準拠している。
 
-- [vertico](https://github.com/minad/vertico)
+=grugrut/up-dir= は =C-l= でファイルパス補完中に一階層上に戻るコマンド。
+
+| キー | 動作 |
+|------|------|
+| =C-z= | 現在の候補をミニバッファに挿入 |
+| =C-l= | 一つ上のディレクトリへ移動 |
 
 #+begin_src emacs-lisp :tangle yes
 (leaf vertico
@@ -656,6 +1500,9 @@ verticoを使いミニバッファの補完をする。
 
 *** 履歴の保存
 
+=savehist= で minibuffer の入力履歴をセッション間で永続化する。
+vertico と組み合わせると、以前入力したコマンドや検索文字列が候補に表示される。
+
 #+begin_src emacs-lisp :tangle yes
 (leaf savehist
   :global-minor-mode t)
@@ -663,7 +1510,8 @@ verticoを使いミニバッファの補完をする。
 
 *** Undo履歴
 
-- [vundo](https://github.com/casouri/vundo)
+[[https://github.com/casouri/vundo][vundo]] で Undo 履歴をツリー形式で視覚的に操作できる。
+通常の Undo/Redo では到達できない過去の状態に戻れる。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf vundo
@@ -673,8 +1521,8 @@ verticoを使いミニバッファの補完をする。
 
 *** orderless
 
-- [orderless](https://github.com/oantolin/orderless/blob/master/README.org)
-- [vertico や consult で実現されるモダンなライブプレビューミニバッファ](https://apribase.net/2024/07/18/emacs-vertico-consult/)
+[[https://github.com/oantolin/orderless/blob/master/README.org][orderless]] でスペース区切りの複数キーワードによる絞り込みを実現する。
+例: =find file= と入力すると「find」と「file」を両方含む候補が表示される（順不同）。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf orderless
@@ -685,8 +1533,7 @@ verticoを使いミニバッファの補完をする。
 
 *** marginalia
 
-- [marginalia](https://github.com/minad/marginalia)
-- [vertico や consult で実現されるモダンなライブプレビューミニバッファ](https://apribase.net/2024/07/18/emacs-vertico-consult/)
+[[https://github.com/minad/marginalia][marginalia]] で補完候補の右側に付加情報（コマンドの説明、ファイルのパーミッション等）を表示する。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf marginalia
@@ -696,32 +1543,332 @@ verticoを使いミニバッファの補完をする。
 
 *** 関数候補の絞り込み
 
-consultを使いミニバッファで利用可能な関数を表示するようにする。
+[[https://github.com/minad/consult][consult]] でバッファ・行・シンボル等の検索をライブプレビュー付きで行う。
+ivy の =counsel-= コマンド群の代替。
 
-- [consult](https://github.com/minad/consult)
-- [vertico や consult で実現されるモダンなライブプレビューミニバッファ](https://apribase.net/2024/07/18/emacs-vertico-consult/)
+| キー | 動作 |
+|------|------|
+| =C-;= | バッファ切り替え（=consult-buffer=） |
+| =M-y= | kill-ring 履歴から貼り付け（=consult-yank-pop=） |
+| =C-c g= | 現在ファイルのディレクトリ配下を全文検索（=my/consult-ripgrep-current-dir=, =grep -r= 相当） |
+| =C-c G= | プロジェクトルートを全文検索（=consult-ripgrep=, =C-u= でディレクトリ指定） |
+
+ripgrep (=rg=) で =grep -r= 同様の再帰検索を行い、ライブプレビュー付きで候補を絞り込み、
+=RET= でその一致箇所（ファイル・行）へジャンプする。検索語の後に =--= 区切りで
+=rg= のフラグ（例 =foo -- -tpy= で Python のみ）も渡せる。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf consult
   :ensure t
+  ;; 非同期検索 (consult-ripgrep 等) の最小入力文字数。既定 3 だと日本語の
+  ;; 短い語句で検索が走らないため 2 に下げる。
+  :custom
+  (consult-async-min-input . 2)
+  :preface
+  (defun my/consult-ripgrep-current-dir ()
+    "現在開いているファイルのディレクトリ配下を ripgrep で再帰検索する (grep -r 相当)."
+    (interactive)
+    (consult-ripgrep default-directory))
   :bind
   (([remap switch-to-buffer] . consult-buffer)
    ([remap goto-line] . consult-goto-line)
    ([remap yank-pop] . consult-yank-pop)
-   ("C-;" . consult-buffer)))
+   ("C-;" . consult-buffer)
+   ("C-c g" . my/consult-ripgrep-current-dir)
+   ("C-c G" . consult-ripgrep)))
 #+end_src
 
 ** Org-mode
 
-タスク管理に org-mode を使う。タスクファイルは =~/org/= に配置する。
+タスク管理に org-mode を使う。ファイルは用途別ディレクトリで管理する。
+=anime/= =book/= =research/= は 1 エントリ 1 ファイル制。
 
-- =~/org/inbox.org= : キャプチャした未整理タスク
-- =~/org/tasks.org= : プロジェクト・タスク管理
-- =~/org/archive.org= : 完了タスクのアーカイブ先
+#+begin_example
+~/org/
+├── gcal.org               # Google Calendar 同期（自動生成）
+├── archive.org            # 完了タスクのアーカイブ
+│
+├── anime/                 # アニメごとに 1 ファイル (C-c o a で作成)
+│   └── <slug>.org
+│
+├── book/                  # 本ごとに 1 ファイル (C-c o b で作成)
+│   └── <slug>.org
+│
+├── personal/
+│   ├── tasks.org          # 個人タスク
+│   └── journal.org        # 日記・振り返り
+│
+├── quote/                 # 引用ストック (C-c o q で開く / C-c c q で追加)
+│   └── quotes.org
+│
+├── research/              # トピックごとに 1 ファイル (C-c o r で作成)
+│   └── <slug>.org
+│
+├── shared/
+│   ├── memo.org           # デフォルトキャプチャ★
+│   └── meetings.org       # ミーティングメモ・議事録
+│
+└── work/
+    ├── tasks.org          # 業務タスク
+    ├── projects.org       # プロジェクト管理
+    └── notes.org          # 業務メモ・TIL
+#+end_example
+
+アジェンダ対象: 各ディレクトリ配下の全 .org ファイルを自動検出
+
+*** ファイル管理ヘルパー
+
+各領域のファイルを selecting-read で選択/新規作成する汎用関数。
+キャプチャ・ファイルオープン両方から使う。
+
+| キー | 操作 |
+|------|------|
+| =C-c o a= | anime/ のファイルを選択/作成して開く |
+| =C-c o b= | book/ のファイルを選択/作成して開く |
+| =C-c o q= | quote/quotes.org を開く (引用ストック) |
+| =C-c o w= | work/ のファイルを選択/作成して開く |
+| =C-c o r= | research/ のファイルを選択/作成して開く |
+| =C-c c n= | anime/ のファイルにキャプチャ (a は org-agenda と重複するため n) |
+| =C-c c b= | book/ のファイルにキャプチャ |
+| =C-c c q= | quote/quotes.org に引用をキャプチャ |
+| =C-c c w= | work/ のファイルにキャプチャ |
+| =C-c c r= | research/ のファイルにキャプチャ |
+| =C-c c m= | shared/memo.org にキャプチャ (デフォルト) |
+
+#+begin_src emacs-lisp :tangle yes
+(defun my/org-slugify (str)
+  "STR をファイル名に使える文字列に変換する."
+  (let* ((s (string-trim str))
+         (s (replace-regexp-in-string "\\s-+" "_" s))
+         (s (replace-regexp-in-string "[/\\\\:*?\"<>|]" "" s)))
+    (if (string-empty-p s) "untitled" s)))
+
+(defun my/org-file-in-dir (dir label filetag headings)
+  "DIR 内の org ファイルを completing-read で選択、または新規作成して返す.
+LABEL はプロンプト文字列、FILETAG は #+filetags の値、
+HEADINGS は新規作成時に挿入するトップレベル見出しのリスト。
+既存ファイルは file-name-base で表示し、選択したパスを返す。
+'[+ 新規作成]' を選ぶと名前を入力してファイルを作成する。"
+  (let* ((dir   (expand-file-name dir))
+         (_     (make-directory dir t))
+         (files (directory-files dir nil "\\.org\\'" t))
+         (new   "[+ 新規作成]")
+         (sel   (completing-read
+                 (format "%s: " label)
+                 (cons new (mapcar #'file-name-base files))
+                 nil nil))
+         (path  (if (string= sel new)
+                    (let* ((name (read-string "名前: "))
+                           (slug (my/org-slugify name))
+                           (p    (expand-file-name (concat slug ".org") dir)))
+                      (unless (file-exists-p p)
+                        (with-temp-file p
+                          (insert (format "#+title: %s\n#+filetags: :%s:\n\n"
+                                          name filetag))
+                          (dolist (h headings)
+                            (insert (format "* %s\n\n" h)))))
+                      p)
+                  (expand-file-name (concat sel ".org") dir))))
+    path))
+
+;; 各領域のキャプチャターゲット関数
+(defun my/org-capture-anime ()
+  (my/org-file-in-dir "~/org/anime" "Anime" "anime"
+                      '("TODO Watch" "Notes" "Review")))
+(defun my/org-capture-book ()
+  (my/org-file-in-dir "~/org/book" "Book" "book"
+                      '("TODO Read" "Notes" "Review")))
+(defun my/org-capture-work ()
+  ;; 会社ごとに work/<会社名>.org で分割する（転職時の整理のため）
+  ;; 新規会社ファイルは Issues / Tasks / Notes の見出し付きで作成する
+  (my/org-file-in-dir "~/org/work" "会社名" "work" '("Issues" "Tasks" "Notes")))
+
+(defvar my/org-issue-default-repo "example-org/example-team"
+  "GitHub Issue 取り込み時に repo の初期値として入力される owner/repo。\nサンプル値。実際の値は ~/.emacs.d/secrets.el などリポジトリ外で setq する。")
+
+(defun my/org-issue-custom-id (repo num)
+  "repo (例 example-org/example-team) と番号から CUSTOM_ID を作る。
+/ を - に置換した <owner>-<repo>-<番号> 形式（HTML エクスポート安全）。"
+  (concat (replace-regexp-in-string "/" "-" repo) "-" num))
+
+(defun my/org-issue-template ()
+  "GitHub Issue 取り込み用テンプレート文字列を生成する。
+repo・番号を聞いて CUSTOM_ID / ISSUE / URL を組み立てる。
+残り（タイトル・ラベル・期限・本文）は org-capture の %^ プロンプトで入力する。"
+  (let* ((repo (read-string "repo: " my/org-issue-default-repo))
+         (num  (read-string "Issue 番号: "))
+         (cid  (my/org-issue-custom-id repo num)))
+    (format (concat
+             "* TODO [#%s] %%^{タイトル}  :github:\n"
+             ":PROPERTIES:\n"
+             ":CREATED:   %%U\n"
+             ":CUSTOM_ID: %s\n"
+             ":ISSUE:     %s#%s\n"
+             ":URL:       https://github.com/%s/issues/%s\n"
+             ":EPIC:      %%^{親Epic (例 example-org/xxx#191) 無ければ空}\n"
+             ":PROJECT:   %%^{Project ラベル}\n"
+             ":PURPOSE:   %%^{Purpose ラベル}\n"
+             ":STANCE:    %%^{Stance|守り|攻め}\n"
+             ":STATUS:    IN_PROGRESS\n"
+             ":END:\n"
+             "DEADLINE: %%^{期限}t\n\n"
+             "** なぜ重要か / 自分にとっての意味\n%%?\n\n"
+             "** 作業ログ\n\n"
+             "** 検討・気づき（org限定）\n\n"
+             "** 次のアクション\n")
+            num cid repo num repo num)))
+
+(defun my/org-subtask-template ()
+  "GitHub Issue の子タスク用テンプレート文字列を生成する。
+親 Issue の repo・番号・タイトルを聞き、:ISSUE: と親への :PARENT: リンクを埋め込む。
+CUSTOM_ID は repo の / を - に置換した <owner>-<repo>-<番号> 形式（HTML エクスポート安全）。"
+  (let* ((repo  (read-string "親Issue repo: " my/org-issue-default-repo))
+         (num   (read-string "親Issue 番号 (例 2924): "))
+         (title (read-string "親Issue タイトル: "))
+         (cid   (my/org-issue-custom-id repo num)))
+    (format (concat "* TODO %%^{タスク内容}  :github:\n"
+                    ":PROPERTIES:\n"
+                    ":CREATED: %%U\n"
+                    ":ISSUE:   %s#%s\n"
+                    ":PARENT:  [[#%s][#%s %s]]\n"
+                    ":END:\n"
+                    "DEADLINE: %%^{期限}t\n"
+                    "%%?")
+            repo num cid num title)))
+
+(defun my/org-capture-research ()
+  ;; root 見出しなし: personal と同じメタデータ形式に統一
+  (my/org-file-in-dir "~/org/research" "Research" "research" '()))
+(defun my/org-capture-personal ()
+  ;; root 見出しなし: AI に読ませるときにノイズにならないメタデータ形式
+  (my/org-file-in-dir "~/org/personal" "Personal" "personal" '()))
+(defun my/org-capture-quote ()
+  "引用ストック用ファイルを返す。未作成の場合は新規作成する。
+1 ファイルに引用を蓄積する（出典ごとには分けない）。トピックは org タグで管理する。"
+  (let ((path (expand-file-name "quotes.org" "~/org/quote")))
+    (unless (file-exists-p path)
+      (make-directory (file-name-directory path) t)
+      (with-temp-file path
+        (insert "#+title: Quotes\n#+filetags: :引用:\n\n")))
+    path))
+(defun my/org-capture-daily ()
+  "現在の年の日記ファイルを返す。未作成の場合は新規作成する。"
+  (let* ((year (format-time-string "%Y"))
+         (path (expand-file-name (format "daily_%s.org" year) "~/org/personal")))
+    (unless (file-exists-p path)
+      (with-temp-file path
+        (insert (format "#+title: Daily %s\n#+filetags: :personal:daily:\n\n" year))))
+    path))
+
+;; 日付見出し (datetree の日付ノード) に付与する日メタデータのプロパティと初期値。
+;; 天気系は後から API/手入力で、主観値 (MOOD/CONDITION/SLEEP/HIGHLIGHT) は手入力で埋める運用。
+(defvar my/org-daily-metadata-properties
+  '("WEATHER" "TEMPERATURE" "HUMIDITY" "PRESSURE"
+    "PRECIPITATION-PROBABILITY" "SLEEP-DURATION" "SLEEP-QUALITY"
+    "MOOD" "CONDITION" "STEPS" "HIGHLIGHT")
+  "Daily の日付見出しに用意する日メタデータのプロパティ一覧。")
+
+(defun my/org-daily-today ()
+  "今年の daily ファイルを開き、今日の datetree 日付見出しへ移動する。
+日付見出しに日メタデータのプロパティ枠が無ければ用意する (既存値は保持)。"
+  (interactive)
+  (find-file (my/org-capture-daily))
+  (let* ((time (decode-time))
+         (date (list (nth 4 time) (nth 3 time) (nth 5 time))))
+    (org-datetree-find-date-create date))
+  (org-back-to-heading t)
+  ;; WEATHER を proxy にしてプロパティブロック未追加なら見出し直後に挿入する。
+  ;; org-entry-put に空文字列を渡すとプロパティが削除されるため、テキスト挿入で回避。
+  (unless (org-entry-get (point) "WEATHER")
+    (save-excursion
+      (end-of-line)
+      (insert "\n:PROPERTIES:\n")
+      (dolist (prop my/org-daily-metadata-properties)
+        (insert (format ":%s:\n" prop)))
+      (insert ":END:")))
+  (if (fboundp 'org-fold-show-entry) (org-fold-show-entry) (org-show-entry)))
+
+;; C-c o x でファイルを選択/作成して直接開く
+(defun my/org-open-anime ()
+  (interactive)
+  (find-file (my/org-capture-anime)))
+(defun my/org-open-book ()
+  (interactive)
+  (find-file (my/org-capture-book)))
+(defun my/org-open-work ()
+  (interactive)
+  (find-file (my/org-capture-work)))
+(defun my/org-open-research ()
+  (interactive)
+  (find-file (my/org-capture-research)))
+(defun my/org-open-quote ()
+  (interactive)
+  (find-file (my/org-capture-quote)))
+
+(global-set-key (kbd "C-c o d") #'my/org-daily-today)
+(global-set-key (kbd "C-c o a") #'my/org-open-anime)
+(global-set-key (kbd "C-c o b") #'my/org-open-book)
+(global-set-key (kbd "C-c o q") #'my/org-open-quote)
+(global-set-key (kbd "C-c o w") #'my/org-open-work)
+(global-set-key (kbd "C-c o r") #'my/org-open-research)
+#+end_src
+
+*** org GitHub 同期
+
+=C-c o s= で手動同期。org ファイル保存から 5 秒後に自動同期（デバウンス）。
+launchd による 30 分ごとの定期同期と併用する。
+
+#+begin_src emacs-lisp :tangle yes
+(defvar my/org-sync-timer nil
+  "org 自動同期のデバウンスタイマー.")
+
+(defun my/org-sync ()
+  "~/org を GitHub へ非同期で同期する."
+  (interactive)
+  (let ((script (expand-file-name "~/.conf/scripts/org-sync.sh")))
+    (if (not (file-executable-p script))
+        (message "org-sync: script not found: %s" script)
+      (message "org sync: starting...")
+      (set-process-sentinel
+       (start-process "org-sync" "*org-sync*" script)
+       (lambda (_proc event)
+         (cond
+          ((string-match "finished" event) (message "org sync: done"))
+          ((string-match "exited abnormally" event)
+           (message "org sync: failed — see *org-sync* buffer"))))))))
+
+(defun my/org-sync-debounced ()
+  "保存から 5 秒後に org sync を実行する（連続保存をまとめる）."
+  (when my/org-sync-timer
+    (cancel-timer my/org-sync-timer))
+  (setq my/org-sync-timer
+        (run-with-timer 5 nil #'my/org-sync)))
+
+(add-hook 'after-save-hook
+          (lambda ()
+            (when (and (buffer-file-name)
+                       (string-suffix-p ".org" (buffer-file-name))
+                       (string-prefix-p (expand-file-name "~/org/")
+                                        (expand-file-name (buffer-file-name))))
+              (my/org-sync-debounced))))
+
+(global-set-key (kbd "C-c o s") #'my/org-sync)
+#+end_src
+
+*** org 設定
 
 #+begin_src emacs-lisp :tangle yes
 (leaf org
   :ensure t
+  :init
+  ;; org ロード前に設定することで org.el 内の初期化コードに確実に反映される。
+  ;; :config (with-eval-after-load) では org-emph-re 再構築タイミングが遅れる場合がある。
+  (setq org-emphasis-regexp-components
+        '("-[:space:]('\"{[:nonascii:]"
+          "-[:space:].,:!?;'\")}\\[[:nonascii:]"
+          "[:space:]"
+          "."
+          1))
   :bind
   (("C-c a" . org-agenda)
    ("C-c c" . org-capture)
@@ -729,8 +1876,16 @@ consultを使いミニバッファで利用可能な関数を表示するよう�
   :custom
   ;; ファイル
   (org-directory . "~/org")
-  (org-agenda-files . '("~/org/inbox.org" "~/org/tasks.org"))
-  (org-default-notes-file . "~/org/inbox.org")
+  ;; 各ディレクトリを指定 → 配下の全 .org を自動検出
+  (org-agenda-files . '("~/org/index.org"
+                        "~/org/anime"
+                        "~/org/book"
+                        "~/org/work"
+                        "~/org/research"
+                        "~/org/personal"
+                        "~/org/quote"
+                        "~/org/shared"))
+  (org-default-notes-file . "~/org/shared/memo.org")
   ;; TODO ステート
   (org-todo-keywords
    . '((sequence "TODO(t)" "IN-PROGRESS(i!)" "|" "DONE(d!)" "CANCELLED(c@)")))
@@ -755,13 +1910,110 @@ consultを使いミニバッファで利用可能な関数を表示するよう�
   (org-modules . '(ol-bbdb ol-bibtex ol-docview ol-info ol-irc ol-mhe ol-rmail ol-w3m))
   :config
   (setq org-capture-templates
-        '(("t" "Task" entry
-           (file+headline "~/org/inbox.org" "Inbox")
-           "* TODO %?\n  CREATED: %U\n  %i\n  %a"
-           :empty-lines 1)
-          ("n" "Note" entry
-           (file+headline "~/org/inbox.org" "Notes")
+        '(;; デフォルト: shared/memo.org
+          ("m" "Memo (デフォルト)" entry
+           (file+headline "~/org/shared/memo.org" "Memo")
            "* %?\n  CREATED: %U\n  %i\n  %a"
+           :empty-lines 1)
+          ;; Anime: ファイルを選択/作成 → Notes 見出しへ
+          ;; キーは a が org-agenda (C-c a) と紛らわしいため n (aNime) を使う
+          ("n" "Anime Note" entry
+           (file+headline my/org-capture-anime "Notes")
+           "* %^{アニメのタイトル}                                    :アニメ:\n:PROPERTIES:\n:CREATED:     %U\n:STUDIO:      %^{制作スタジオ}\n:SEASON:      %^{放送時期 (例 2026春)}\n:EPISODES:    %^{話数}\n:SOURCE:      %^{参考URL・配信元}\n:STATUS:      WATCHING\n:END:\n%?"
+           :empty-lines 1)
+          ;; Book: ファイルを選択/作成 → Notes 見出しへ
+          ("b" "Book Note" entry
+           (file+headline my/org-capture-book "Notes")
+           "* %^{本のタイトル}                                        :読書:\n:PROPERTIES:\n:CREATED:     %U\n:AUTHOR:      %^{著者名}\n:PUBLISHER:   %^{出版社名}\n:SOURCE:      %^{参考URL・入手元}\n:STATUS:      READING\n:END:\n%?"
+           :empty-lines 1)
+          ;; Quote: 気になった文章・発言を quote/quotes.org にストック
+          ;; 見出し = 検索用ラベル、引用本文は #+begin_quote ブロック、出典はプロパティで管理
+          ;; ファイルは #+filetags :引用: 付き → 全エントリが 引用 タグを継承。トピックは %^g で付与
+          ("q" "Quote (引用ストック)" entry
+           (file my/org-capture-quote)
+           "* %^{ラベル (検索用の短い見出し)} %^g\n:PROPERTIES:\n:CREATED:  %U\n:SOURCE:   %^{出典 (書名・記事名・番組・人名など)}\n:AUTHOR:   %^{著者・発言者}\n:TYPE:     %^{種別|書籍|記事|発言|動画|映画|SNS|論文|歌詞|その他}\n:URL:      %^{URL (任意)}\n:LOCATION: %^{ページ・章・時刻など (任意)}\n:END:\n#+begin_quote\n%?\n#+end_quote\n\n- メモ: \n"
+           :empty-lines 1)
+          ;; Work: 会社名を選択/入力 → 会社ファイルの Tasks 見出しへ
+          ("w" "Work Task" entry
+           (file+headline my/org-capture-work "Tasks")
+           "* TODO %^{タスク内容}  :%^{タスク種別|work|research|personal}:\n:PROPERTIES:\n:CREATED:    %U\n:PRIORITY:   %^{優先度|C|A|B}\n:ESTIMATE:   %^{見積時間|1h|30m|2h|3h|0.5h}\n:PROJECT:    %^{プロジェクト名}\n:END:\nSCHEDULED: %^T DEADLINE: %^T"
+           :empty-lines 1)
+          ("W" "Work Note" entry
+           (file+headline my/org-capture-work "Notes")
+           "* %?\n  CREATED: %U\n  %i\n  %a"
+           :empty-lines 1)
+          ;; GitHub Issue 連携: 会社名を選択/入力 → 会社ファイルの Issues 見出しへ
+          ;; CUSTOM_ID は <owner>-<repo>-<番号>（dash 区切り）で生成し、子タスクから :PARENT: でリンクする
+          ;; Issue 本文はコピーせず「なぜ重要か・作業ログ・気づき・次アクション」だけ書く
+          ("g" "GitHub Issue" entry
+           (file+headline my/org-capture-work "Issues")
+           (function my/org-issue-template)
+           :empty-lines 1)
+          ;; Work Subtask: GitHub Issue の子タスクを会社ファイルの Tasks 見出しへ
+          ;; 親 Issue の CUSTOM_ID (<owner>-<repo>-<番号>) へ :PARENT: リンクで関連付ける
+          ("s" "Work Subtask (Issue 子タスク)" entry
+           (file+headline my/org-capture-work "Tasks")
+           (function my/org-subtask-template)
+           :empty-lines 1)
+          ;; Research: ファイルを選択/作成 → Notes 見出しへ
+          ("r" "Research Note" entry
+           (file+headline my/org-capture-research "Notes")
+           "* %^{検証内容タイトル}                                    :IT:検証:\n:PROPERTIES:\n:CREATED:     %U\n:TYPE:        %^{種別|調査|検証|決定|手順|参考}\n:TECH_STACK:  %^{技術スタック (カンマ区切り)}\n:SOURCE:      %^{出典・参考URL}\n:STATUS:      %^{STATUS|IN_PROGRESS|SUCCESS|FAILED|ABANDONED}\n:END:\n\n** 検証目的\n\n%?\n\n** 検証環境\n"
+           :empty-lines 1)
+          ("R" "Research Task" entry
+           (file my/org-capture-research)
+           "* TODO %^{タスク内容}  :%^{タスク種別|research|work|personal}:\n:PROPERTIES:\n:CREATED:    %U\n:PRIORITY:   %^{優先度|C|A|B}\n:ESTIMATE:   %^{見積時間|1h|30m|2h|3h|0.5h}\n:PROJECT:    %^{プロジェクト名}\n:END:\nSCHEDULED: %^T DEADLINE: %^T"
+           :empty-lines 1)
+          ;; Personal: ファイルを選択/作成
+          ;; Personal: root 見出しなし・ファイル末尾に追加
+          ("p" "Personal Task" entry
+           (file my/org-capture-personal)
+           "* TODO %^{タスク内容}  :%^{タスク種別|personal|work|research}:\n:PROPERTIES:\n:CREATED:    %U\n:PRIORITY:   %^{優先度|C|A|B}\n:ESTIMATE:   %^{見積時間|1h|30m|2h|3h|0.5h}\n:PROJECT:    %^{プロジェクト名}\n:END:\nSCHEDULED: %^T DEADLINE: %^T"
+           :empty-lines 1)
+          ("P" "Personal Note" entry
+           (file my/org-capture-personal)
+           "* %?\n:PROPERTIES:\n:CREATED:  %U\n:END:\n%i"
+           :empty-lines 1)
+          ;; Daily: 年ごとのファイルに日付ツリーで追加（年始めに自動作成）
+          ("d" "Daily" entry
+           (file+olp+datetree my/org-capture-daily)
+           "* %?\n:PROPERTIES:\n:CREATED:  %U\n:END:"
+           :empty-lines 1)
+          ;; Daily サブテンプレート (D プレフィックス)
+          ;; 複数文字キーをメニューに出すには、プレフィックスのグループ説明エントリ
+          ;; (キーと説明の2要素だけ) が必須。これが無いと D グループが表示されない。
+          ("D" "Daily サブ (トレ・勉強・アイディア・趣味・食事)")
+          ("DT" "Training" entry
+           (file+olp+datetree my/org-capture-daily)
+           "* トレーニング                                           :ジム:\n:PROPERTIES:\n:PART:        %^{部位|胸|背中|肩|腕|脚}\n:BODYWEIGHT:  %^{体重(kg)}\n:CONDITION:   %^{体調|好|普|不調}\n:DURATION:    %^{所要時間|1:30|2:00|2:30}\n:END:\n- %?"
+           :empty-lines 1)
+          ("DS" "Study" entry
+           (file+olp+datetree my/org-capture-daily)
+           "* 勉強                                                   :勉強:\n:PROPERTIES:\n:SUBJECT:  %^{テーマ}\n:SECTION:  %^{章・範囲}\n:END:\n%?"
+           :empty-lines 1)
+          ("DI" "Idea" entry
+           (file+olp+datetree my/org-capture-daily)
+           "* アイディア                                         :アイディア:\n:PROPERTIES:\n:CONTEXT:  %^{コンテキスト}\n:END:\n- %?"
+           :empty-lines 1)
+          ("DH" "Hobby" entry
+           (file+olp+datetree my/org-capture-daily)
+           "* 趣味                                                   :趣味:\n:PROPERTIES:\n:CATEGORY: %^{カテゴリ|アニメ|読書|映画|ゲーム}\n:TITLE:    %^{タイトル}\n:END:\n- %?"
+           :empty-lines 1)
+          ;; Meal: 1日1見出し。数値(KCAL/PROTEIN/FAT/CARBOHYDRATE)はプロパティ、内容は時刻付き箇条書き
+          ;; 朝に枠だけ作り日中に埋める運用。数値は夜に C-c C-x p で追記してもよい
+          ("DM" "Meal (食事)" entry
+           (file+olp+datetree my/org-capture-daily)
+           "* 食事                                                   :食事:\n:PROPERTIES:\n:KCAL:     %^{概算kcal(数値のみ)}\n:PROTEIN:  %^{タンパク質(g・数値のみ)}\n:FAT:      %^{脂質(g・数値のみ)}\n:CARBOHYDRATE: %^{炭水化物(g・数値のみ)}\n:外食:     %^{外食回数|0|1|2|3}\n:飲酒:     %^{飲酒|なし|ビール|日本酒|ワイン|その他}\n:END:\n- 朝 %?\n- 昼 \n- 夜 \n- 間食 "
+           :empty-lines 1)
+          ;; Journal: personal/journal.org に日付ツリーで追加
+          ("j" "Journal" entry
+           (file+olp+datetree "~/org/personal/journal.org")
+           "* %?\n  CREATED: %U"
+           :empty-lines 1)
+          ;; Meeting: shared/meetings.org に追加
+          ("M" "Meeting" entry
+           (file+headline "~/org/shared/meetings.org" "Meetings")
+           "* %^{タイトル} %^g\n  DATE: %T\n  出席: %^{出席者}\n\n** Agenda\n  %?\n\n** Actions\n"
            :empty-lines 1)))
   (with-eval-after-load 'evil
     (evil-define-key 'normal org-mode-map
@@ -774,17 +2026,178 @@ consultを使いミニバッファで利用可能な関数を表示するよう�
       (kbd "gh")  #'outline-up-heading
       (kbd "gj")  #'org-forward-heading-same-level
       (kbd "gk")  #'org-backward-heading-same-level
-      (kbd "gl")  #'outline-next-heading))
-  (define-key org-mode-map "\eh" #'previous-multiframe-window)
-  (define-key org-mode-map "\el" #'next-multiframe-window)
-  (make-directory "~/org" t))
+      (kbd "gl")  #'outline-next-heading)
+    ;; evil の全ステートで M-h/M-l によるウィンドウ移動を有効にする
+    ;; define-key org-mode-map だけでは evil のキーマップ階層に埋もれるため
+    (evil-define-key '(normal insert visual motion emacs) org-mode-map
+      (kbd "M-h") #'previous-multiframe-window
+      (kbd "M-l") #'next-multiframe-window)
+    ;; org-download の画像貼り付け。org-download 側の :bind (org-mode-map) は
+    ;; evil 下で C-c i が prefix として認識されず undefined になるため、
+    ;; ここで evil-define-key により全ステートに登録する。
+    ;; org-download-clipboard / -screenshot はオートロードのためキー押下時に読み込まれる。
+    (evil-define-key '(normal insert visual motion emacs) org-mode-map
+      (kbd "C-c i p") #'org-download-clipboard
+      (kbd "C-c i s") #'org-download-screenshot))
+  ;; ディレクトリ作成
+  (dolist (dir '("~/org/anime" "~/org/book" "~/org/personal"
+                 "~/org/quote" "~/org/research" "~/org/shared" "~/org/work"))
+    (make-directory (expand-file-name dir) t))
+
+  ;; :init で設定した org-emphasis-regexp-components を org ロード後に確実に反映する
+  (when (fboundp 'org-set-emph-re)
+    (org-set-emph-re 'org-emphasis-regexp-components org-emphasis-regexp-components))
+
+  ;; ─── Org Babel ─────────────────────────────────────────────────────────────
+  ;; Python コマンドを明示的に python3 に固定する
+  ;; org-babel のデフォルトは "python" だが、mise shim 経由の python と
+  ;; pip3 でインストールしたパッケージが入った python3 は別環境のため
+  (setq org-babel-python-command "python3")
+
+  ;; ob-python の CWD を org ファイルのディレクトリに固定する
+  ;; org-babel-eval が with-temp-buffer 内で process-file を呼ぶとき、
+  ;; default-directory が org ファイルのディレクトリを引き継がない場合がある
+  (defun my/org-babel-python-ensure-dir (orig-fun body params)
+    "org-babel python を org ファイルのディレクトリで実行する."
+    (let ((default-directory
+           (or (cdr (assq :dir params))
+               (when (buffer-file-name)
+                 (file-name-directory (expand-file-name (buffer-file-name))))
+               default-directory)))
+      (funcall orig-fun body params)))
+  (advice-add 'org-babel-execute:python :around #'my/org-babel-python-ensure-dir)
+
+  ;; 評価対応言語を登録
+  (org-babel-do-load-languages
+   'org-babel-load-languages
+   '((emacs-lisp . t)
+     (python     . t)
+     (shell      . t)
+     (latex      . t)))
+
+  ;; 評価確認プロンプトを無効（自分で書いたブロックのみ評価する前提）
+  (setq org-confirm-babel-evaluate nil)
+
+  ;; インライン画像を起動時・評価後に自動表示
+  (setq org-startup-with-inline-images t)
+  (add-hook 'org-babel-after-execute-hook #'org-display-inline-images)
+
+  ;; LaTeX 数式プレビュー
+  ;; dvipng が未インストールの場合は imagemagick にフォールバック
+  ;; dvipng をインストールするには: sudo tlmgr install dvipng dvisvgm
+  (setq org-preview-latex-default-process
+        (if (executable-find "dvipng") 'dvipng 'imagemagick))
+  (setq org-format-latex-options
+        (plist-put org-format-latex-options :scale 1.8))
+
+  ;; Python: matplotlib グラフ用に Agg バックエンドを prologue で自動設定
+  ;; 各ブロックで plt.savefig('<file>') して `:results file :file <file>` を指定する
+  (with-eval-after-load 'ob-python
+    (unless (assoc :prologue org-babel-default-header-args:python)
+      (push '(:prologue . "try:\n    import matplotlib as _mpl; _mpl.use('Agg')\nexcept ImportError:\n    pass\n")
+            org-babel-default-header-args:python))))
+#+end_src
+
+** アジェンダ日付から Daily へジャンプ
+
+Week-agenda の日付行（例: =Sunday     21 June 2026=）で =RET= を押すと、
+=daily_YYYY.org= の当該日付見出しへ移動する。
+エントリ行（タスク・スケジュール）では通常の =org-agenda-goto= として動作する。
+
+日付エントリが存在しない場合は =C-c c d= で作成できる旨を表示する。
+
+| キー | 動作 |
+|------|------|
+| =RET=（日付行） | =daily_YYYY.org= の当該日へジャンプ |
+| =RET=（エントリ行） | 通常の =org-agenda-goto= |
+
+#+begin_src emacs-lisp :tangle yes
+(defun my/org-agenda-open-daily-at-point ()
+  "アジェンダの日付行から daily_YYYY.org の当該日見出しへ移動する."
+  (interactive)
+  (let* ((line (buffer-substring-no-properties
+                (line-beginning-position) (line-end-position)))
+         (month-alist '(("January" . 1) ("February" . 2) ("March" . 3)
+                        ("April" . 4) ("May" . 5) ("June" . 6)
+                        ("July" . 7) ("August" . 8) ("September" . 9)
+                        ("October" . 10) ("November" . 11) ("December" . 12))))
+    (if (string-match
+         (concat "[A-Za-z]+\\s-+\\([0-9]+\\)\\s-+"
+                 "\\(January\\|February\\|March\\|April\\|May\\|June\\|"
+                 "July\\|August\\|September\\|October\\|November\\|December\\)"
+                 "\\s-+\\([0-9]\\{4\\}\\)")
+         line)
+        (let* ((day   (string-to-number (match-string 1 line)))
+               (month (cdr (assoc (match-string 2 line) month-alist)))
+               (year  (string-to-number (match-string 3 line)))
+               (daily-file (expand-file-name
+                            (format "personal/daily_%04d.org" year)
+                            "~/org")))
+          (unless (file-exists-p daily-file)
+            (with-temp-file daily-file
+              (insert (format "#+title: Daily %d\n#+filetags: :personal:daily:\n\n" year))))
+          (find-file daily-file)
+          (goto-char (point-min))
+          (if (re-search-forward
+               (format "^\\*\\{3\\}\\s-+%04d-%02d-%02d" year month day)
+               nil t)
+              (progn
+                (org-reveal)
+                (recenter)
+                (message "%04d-%02d-%02d の日記を開きました" year month day))
+            (message "%04d-%02d-%02d の日記がありません。C-c c d で作成してください。"
+                     year month day)))
+      (message "この行に日付が見つかりません。"))))
+
+(defun my/org-agenda-goto-or-daily ()
+  "日付行では daily ファイルへ、エントリ行では通常の org-agenda-goto を実行する."
+  (interactive)
+  (if (org-get-at-bol 'org-marker)
+      (org-agenda-goto)
+    (my/org-agenda-open-daily-at-point)))
+
+(with-eval-after-load 'org-agenda
+  (define-key org-agenda-mode-map (kbd "RET") #'my/org-agenda-goto-or-daily)
+  (with-eval-after-load 'evil
+    (evil-define-key 'motion org-agenda-mode-map
+      (kbd "RET") #'my/org-agenda-goto-or-daily)))
+#+end_src
+
+** 画像の貼り付け (org-download)
+
+クリップボードやドラッグ&ドロップで画像を org ファイルに貼り付ける。
+macOS では `pngpaste` コマンドを使ってクリップボードから PNG を保存する。
+
+- [org-download](https://github.com/abo-abo/org-download)
+
+#+begin_src emacs-lisp :tangle yes
+(leaf org-download
+  :ensure t
+  :after org
+  :custom
+  ;; 画像の保存先: org ファイルと同じディレクトリの images/ サブディレクトリ
+  (org-download-method . 'directory)
+  (org-download-image-dir . "images")
+  ;; ファイル名に timestamp を使う
+  (org-download-timestamp . "%Y%m%d-%H%M%S_")
+  ;; 貼り付け後にインライン画像を自動表示
+  (org-download-display-inline-images . t)
+  ;; macOS: pngpaste でクリップボードから貼り付け
+  (org-download-screenshot-method . "pngpaste %s")
+  :bind
+  (:org-mode-map
+   ;; C-c i p : クリップボードの画像を貼り付け
+   ("C-c i p" . org-download-clipboard)
+   ;; C-c i s : スクリーンショットを撮って貼り付け
+   ("C-c i s" . org-download-screenshot)))
 #+end_src
 
 ** Google Calendar 連携 (org-gcal)
 
 GCP Secret Manager から OAuth 認証情報を取得し、Google Calendar を org-agenda に同期する。
 
-#+begin_src emacs-lisp :tangle yes
+#+begin_src emacs-lisp :tangle no
+;; org-gcal は現在無効化中
 ;; GCP Secret Manager からシークレットを取得するヘルパー（セッション中キャッシュ）
 (defvar my/gcloud-secret-cache (make-hash-table :test 'equal))
 
@@ -833,11 +2246,25 @@ gcloud auth login / gcloud auth application-default login を確認してくだ�
 
 - [avy](https://karthinks.com/software/avy-can-do-anything/)
 
+=avy-goto-char-timer= は =read-char= を使うため SKK（IME）と非互換。
+日本語検索には =read-string= を使う =my/avy-goto-string= を =C-;= に割り当てる。
+
 #+begin_src emacs-lisp :tangle yes
+(defun my/avy-goto-string ()
+  "read-string で文字列を読んで avy ジャンプ（SKK 対応）。"
+  (interactive)
+  (let ((str (read-string "avy: ")))
+    (when (string-empty-p str)
+      (user-error "Empty string"))
+    (avy--process
+     (avy--regex-candidates (regexp-quote str))
+     (avy--style-fn avy-style))))
+
 (leaf avy
   :ensure t
   :bind
   (("C-:" . avy-goto-char-timer)
+   ("C-," . my/avy-goto-string)
    ("C-*" . avy-resume)
    ("M-g M-g" . avy-goto-line))
   :config
@@ -867,7 +2294,12 @@ ace-windowによりwindow間を移動させる。
 
 *** ウィンドウ番号移動 (winum)
 
-winum でウィンドウ番号による直接移動を行う。
+[[https://github.com/deb0ch/emacs-winum][winum]] でウィンドウに番号を振り、=M-数字= で直接移動する。
+モードラインにウィンドウ番号が表示される。
+
+| キー | 動作 |
+|------|------|
+| =M-1= 〜 =M-9= | 対応する番号のウィンドウへ移動 |
 
 #+begin_src emacs-lisp :tangle yes
 (leaf winum
@@ -888,7 +2320,12 @@ winum でウィンドウ番号による直接移動を行う。
 
 *** ウィンドウズーム
 
-=M-z= でカレントウィンドウを tmux の =C-z= のようにズームトグルする。
+=M-z= でカレントウィンドウを最大化・元に戻す（tmux の =prefix + z= と同じ操作感）。
+ウィンドウ設定を =my/zoom-window-config= に保存し、再度押すと復元する。
+
+| キー | 動作 |
+|------|------|
+| =M-z= | ウィンドウを最大化 / 元に戻す |
 
 #+begin_src emacs-lisp :tangle yes
 (defvar my/zoom-window-config nil
@@ -910,7 +2347,15 @@ winum でウィンドウ番号による直接移動を行う。
     (kbd "M-z") #'my/toggle-zoom-window))
 #+end_src
 
-*** キーバインディング
+*** グローバルキーバインド
+
+| キー | コマンド | 説明 |
+|------|---------|------|
+| =C-h= | =backward-delete-char= | Backspace（デフォルトの =help= を上書き） |
+| =M-h= | =previous-multiframe-window= | 前のウィンドウへ |
+| =M-l= | =next-multiframe-window= | 次のウィンドウへ |
+| =C-c h= | =describe-bindings= | キーバインド一覧を表示 |
+| =C-c H= | =my/show-keybindings= | operations.md をプレビュー表示 |
 
 #+begin_src emacs-lisp :tangle yes
 (leaf-keys (("C-h" . backward-delete-char)
@@ -922,7 +2367,8 @@ winum でウィンドウ番号による直接移動を行う。
 
 *** キーバインドドキュメントの表示
 
-=C-c H= で =Emacs/docs/operations.md= を表示する。
+=C-c H= で =Emacs/docs/operations.md= を pandoc + shr でプレビュー表示する。
+=load-file-name= からリポジトリのパスを逆引きしてファイルを探す。
 
 #+begin_src emacs-lisp :tangle yes
 (defun my/show-keybindings ()
@@ -942,11 +2388,11 @@ winum でウィンドウ番号による直接移動を行う。
       (message "operations.md が見つかりません: %s" ops-file))))
 #+end_src
 
-*** キーバインディングの表示
+*** which-key
 
-which-keyにより、割り当てているキーを表示させる。
-
-- [which-key](https://github.com/justbur/emacs-which-key)
+[[https://github.com/justbur/emacs-which-key][which-key]] でプレフィックスキー（=C-c=, =C-x= 等）を押した後、
+続けて押せるキーの一覧をポップアップ表示する。
+Emacs 30 以降は built-in になっている。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf which-key
@@ -957,12 +2403,24 @@ which-keyにより、割り当てているキーを表示させる。
 
 *** magit
 
+[[https://magit.vc/][magit]] で Git 操作を Emacs 内で行う。
+
+| キー | 動作 |
+|------|------|
+| =C-x g= | magit-status を開く |
+
 #+begin_src emacs-lisp :tangle yes
 (leaf magit
   :ensure t
   :bind
   (("C-x g" . magit-status)))
 #+end_src
+
+*** recentf
+
+最近開いたファイルの履歴を保持する（最大 5000 件）。
+=auto-cleanup 'never= にすることで起動時の存在チェックによる遅延を防ぐ。
+=consult-buffer= から最近のファイルを開ける。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf recentf
@@ -1022,7 +2480,25 @@ eglot で LSP を利用する。terraform-ls も設定する。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf eglot
+  :custom
+  ;; LSP サーバへの接続を非同期にする（Emacs を止めない）
+  (eglot-sync-connect . nil)
   :config
+  ;; イベントログをメモリに溜めない（LSP通信が多いと数MB規模になる）
+  ;; Emacs 30.1 以降は eglot-events-buffer-config（プリスト値のため :custom では設定不可）
+  (setopt eglot-events-buffer-config '(:size 0 :format full))
+  ;; ---- ファイル監視 (didChangeWatchedFiles) の抑制 ----
+  ;; basedpyright は Python インストール全体
+  ;;   (~/.local/share/mise/installs/python/*/lib/python*) を "**" で再帰監視
+  ;; するよう登録してくる。eglot は macOS の kqueue でサブディレクトリごとに
+  ;; fd を 1 つ消費するため、site-packages 配下の数千ディレクトリで
+  ;; 1 プロセスの fd 上限 (launchd 既定 256) を使い切り
+  ;;   (file-error "Opening directory" "Too many open files" ...)
+  ;; になる。プロジェクトルート外は監視しないことで根本的に防ぐ。
+  ;; どちらも defvar のため :custom ではなく setq で設定する。
+  (setq eglot-watch-files-outside-project-root nil)
+  ;; 保険: 全 eglot サーバ合計の監視数を fd 上限より十分低く抑える。
+  (setq eglot-max-file-watches 2000)
   (dolist (hook '(typescript-mode-hook
                   tsx-ts-mode-hook
                   go-mode-hook
@@ -1035,6 +2511,9 @@ eglot で LSP を利用する。terraform-ls も設定する。
   (with-eval-after-load 'eglot
     (add-to-list 'eglot-server-programs
                  '(terraform-mode . ("terraform-ls" "serve")))
+    ;; Python: basedpyright を優先 LSP サーバとして登録
+    (add-to-list 'eglot-server-programs
+                 '((python-mode python-ts-mode) . ("basedpyright-langserver" "--stdio")))
     ;; TypeScript: プロジェクト内エクスポートの補完とauto-importを有効化
     (defun my/eglot-ts-workspace-config ()
       (setq-local eglot-workspace-configuration
@@ -1059,6 +2538,35 @@ eglot で LSP を利用する。terraform-ls も設定する。
           (setq eglot--recent-changes :emacs-messup))))))
 #+end_src
 
+*** Python 仮想環境 (pet)
+
+[[https://github.com/wyuenho/emacs-pet][pet]] (Python Environment Tool) により、uv / poetry / pipenv / pyenv 等で管理された
+仮想環境を自動検出し、eglot と =python-shell= に正しいインタープリタパスを設定する。
+
+uv プロジェクトでは =.venv/bin/python= が自動的に選ばれ、
+そのインタープリタを使う LSP サーバ（basedpyright / pylsp）がプロジェクトの
+インストール済みライブラリを補完候補として提供する。
+
+#+begin_src emacs-lisp :tangle yes
+(leaf pet
+  :ensure t
+  :config
+  (defun my/pet-eglot-setup ()
+    "pet で検出した仮想環境を eglot と python-shell に設定する."
+    (when-let* ((python (pet-executable-find "python")))
+      (setq-local python-shell-interpreter python)
+      (let ((venv (pet-virtualenv-root)))
+        (setq-local eglot-workspace-configuration
+                    `(:python (:pythonPath ,python)
+                      :basedpyright (:pythonPath ,python)
+                      :pylsp (:plugins (:jedi (:environment ,venv))))))))
+  ;; pet-mode を -10 で先行起動し、-5 で eglot 設定を注入、0 で eglot-ensure が接続する
+  (add-hook 'python-mode-hook    #'pet-mode           -10)
+  (add-hook 'python-ts-mode-hook #'pet-mode           -10)
+  (add-hook 'python-mode-hook    #'my/pet-eglot-setup  -5)
+  (add-hook 'python-ts-mode-hook #'my/pet-eglot-setup  -5))
+#+end_src
+
 *** タグジャンプ (xref)
 
 xref のバックエンドに dumb-jump を追加し、LSP が使えないファイルでも定義ジャンプができるようにする。
@@ -1080,7 +2588,6 @@ consult-xref で候補表示を vertico UI に統合し、evil の =gd= / =gr= �
 |-------|-------------------------|----------------------------------------------|
 | =gd=   | =xref-find-definitions=   | 定義へジャンプ（=M-.= と同じ）                 |
 | =gr=   | =xref-find-references=    | 参照を一覧表示（=M-?= と同じ）                 |
-| =C-t=  | =xref-go-back=            | ジャンプ前の位置へ戻る（=M-,= と同じ）         |
 
 **候補が複数あるとき（vertico ミニバッファ内）**
 
@@ -1112,15 +2619,16 @@ consult-xref で候補表示を vertico UI に統合し、evil の =gd= / =gr= �
 (with-eval-after-load 'evil
   (evil-define-key 'normal 'global
     (kbd "gd") #'xref-find-definitions
-    (kbd "gr") #'xref-find-references
-    (kbd "C-t") #'xref-go-back))
+    (kbd "gr") #'xref-find-references))
 #+end_src
 
 ** インライン補完
 
 *** corfu-terminal
 
-Emacs 31 未満のターミナル環境で corfu を動作させる。
+Emacs 31 未満ではターミナル（非 GUI）環境で corfu のポップアップが表示されない。
+=corfu-terminal= がそれを補完する。Emacs 31 以降は組み込みで対応済みのため不要。
+GUI フレームと TUI フレームが混在する場合は =after-make-frame-functions= で切り替える。
 
 #+begin_src emacs-lisp :tangle yes
 (when (< emacs-major-version 31)
@@ -1138,16 +2646,23 @@ Emacs 31 未満のターミナル環境で corfu を動作させる。
 
 *** corfu
 
-corfuを使い補完させる。
+[[https://github.com/minad/corfu][corfu]] でインライン補完ポップアップを表示する。company の代替。
 
-- [CompanyからCorfuに移行する](https://qiita.com/nobuyuki86/items/7c65456ad07b555dd67d)
-- [corfu](https://github.com/minad/corfu)
+- =corfu-auto-delay 0= / =corfu-auto-prefix 1=: 1 文字入力で即座に補完を表示
+- =tab-always-indent 'complete=: TAB で補完を優先（インデントは二度目）
+- ミニバッファでも vertico が無効な場合は corfu を有効にする
+- =lsp-mode= 使用時は =lsp-completion-provider :none= で corfu に委譲する
+
+| キー | 動作 |
+|------|------|
+| =TAB= / =RET= | 候補を確定 |
+| =C-g= | 補完を閉じる |
 
 #+begin_src emacs-lisp :tangle yes
 (leaf corfu
   :custom ((corfu-auto . t)
-           (corfu-auto-delay . 0)
-           (corfu-auto-prefix . 1)
+           (corfu-auto-delay . 0.3)
+           (corfu-auto-prefix . 2)
            (corfu-cycle . t)
            (corfu-on-exact-match . nil)
            (tab-always-indent . 'complete))
@@ -1185,7 +2700,16 @@ corfuを使い補完させる。
 
 *** cape
 
-補完ソースを追加する。
+[[https://github.com/minad/cape][cape]] で補完ソース（Completion At Point Extensions）を追加する。
+
+=my/set-super-capf= は複数の補完ソースを束ねて単一の CAPF として登録する関数。
+=cape-capf-super= で LSP / dabbrev / file の補完を統合し、
+=cape-capf-buster= でバッファ変更時にキャッシュを破棄する。
+
+追加する補完ソース:
+- =cape-dabbrev=: バッファ内の既出単語から補完
+- =cape-file=: ファイルパスを補完
+- =cape-keyword=: 各言語のキーワードを補完
 
 #+begin_src emacs-lisp :tangle yes
 (leaf cape
@@ -1199,15 +2723,14 @@ corfuを使い補完させる。
 
   (defun my/set-super-capf (&optional arg)
     (setq-local completion-at-point-functions
-                (list (cape-capf-noninterruptible
-                       (cape-capf-buster
-                        (cape-capf-properties
-                         (cape-capf-super
-                          (if arg arg (car completion-at-point-functions))
-                          #'cape-dabbrev
-                          #'cape-file)
-                         :sort t
-                         :exclusive 'no))))))
+                (list (cape-capf-buster
+                       (cape-capf-properties
+                        (cape-capf-super
+                         (if arg arg (car completion-at-point-functions))
+                         #'cape-dabbrev
+                         #'cape-file)
+                        :sort t
+                        :exclusive 'no)))))
 
   (add-to-list 'completion-at-point-functions #'cape-file t)
   (add-to-list 'completion-at-point-functions #'cape-dabbrev t)
@@ -1216,7 +2739,18 @@ corfuを使い補完させる。
 
 ** スニペット
 
-yasnippet でスニペットを管理する。
+[[https://github.com/joaotavora/yasnippet][yasnippet]] でコードスニペットを管理する。
+
+- =yasnippet-snippets=: 多言語対応のスニペット集
+- =yatemplate=: =auto-insert= とスニペットを連携させてファイルテンプレートを提供する
+
+| キー | 動作 |
+|------|------|
+| =C-c y i= | スニペットを挿入 |
+| =C-c y n= | 新規スニペットを作成 |
+| =C-c y v= | スニペットファイルを開く |
+| =C-c y l= | スニペット一覧を表示 |
+| =C-c y g= | スニペットをリロード |
 
 #+begin_src emacs-lisp :tangle yes
 (leaf yasnippet
@@ -1248,21 +2782,23 @@ yasnippet でスニペットを管理する。
 
 ** その他
 
-*** エラーチェック
+*** エラーチェック (flymake)
 
-flymakeを使い構文エラーを見つけるようにする。
-
-- [Flymake](https://ayatakesi.github.io/emacs/27.1/html/Flymake.html)
-- [Elpa flymake](https://elpa.gnu.org/packages/flymake.html)
+[[https://ayatakesi.github.io/emacs/27.1/html/Flymake.html][flymake]] でリアルタイムに構文エラーを表示する。
+eglot と自動的に統合されるため、LSP 対応言語ではエラーが自動で表示される。
+flycheck の代替として Emacs 組み込みのため追加インストール不要。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf flymake
   :global-minor-mode t)
 #+end_src
 
-*** Project
+*** project.el
 
-- [Project](https://ayatakesi.github.io/emacs/27.2/html/Projects.html)
+[[https://ayatakesi.github.io/emacs/27.2/html/Projects.html][project.el]] でプロジェクトルートの検出と操作を行う。
+
+- =project-vc-merge-submodules nil=: Git Submodule を独立したプロジェクトとして扱う
+- =project-vc-extra-root-markers=: pyproject.toml 等があるディレクトリもプロジェクトルートと認識する
 
 #+begin_src emacs-lisp :tangle yes
 (leaf project
@@ -1273,19 +2809,19 @@ flymakeを使い構文エラーを見つけるようにする。
 
 *** EditorConfig
 
-- [EditorConfig Support](https://www.gnu.org/software/emacs/manual/html_node/emacs/EditorConfig-support.html)
-- [Emacs での EditorConfig の利用に editorconfig-core-c のインストールが不要になりました](https://qiita.com/10sr/articles/5e5d9519874ea3602d96)
+[[https://www.gnu.org/software/emacs/manual/html_node/emacs/EditorConfig-support.html][EditorConfig]] でプロジェクトの =.editorconfig= ファイルに基づいてインデントや文字コードを自動設定する。
+Emacs 29 以降は組み込みサポートがあり、=editorconfig-core-c= の追加インストールが不要。
 
 #+begin_src emacs-lisp :tangle yes
 (leaf editorconfig
   :global-minor-mode t)
 #+end_src
 
-*** インデントの表示
+*** インデントの表示 (indent-bars)
 
-indent-bars を使いインデントを表示させる。
-
-- [indent-bars](https://github.com/jdtsmith/indent-bars)
+[[https://github.com/jdtsmith/indent-bars][indent-bars]] でインデントレベルをガイドラインで視覚的に表示する。
+Tree-sitter と統合することでより正確なインデントレベルを表示できる。
+GUI 環境のみで有効にする（ターミナルでは文字化けするため）。
 
 #+begin_src emacs-lisp :tangle yes
 (when (display-graphic-p)
@@ -1362,15 +2898,7 @@ reformatter を使い、保存時に自動フォーマットする。prettier �
    ("\\.tsx\\'" . tsx-ts-mode))
   :custom
   (typescript-indent-level . 2)
-  (js-indent-level . 2)
-  :config
-  (defun my/ts-electric-pair-angle-bracket ()
-    (setq-local electric-pair-pairs
-                (append electric-pair-pairs '((?< . ?>))))
-    (setq-local electric-pair-text-pairs electric-pair-pairs))
-  (dolist (hook '(typescript-mode-hook tsx-ts-mode-hook typescript-ts-mode-hook
-                  js-mode-hook js-ts-mode-hook))
-    (add-hook hook #'my/ts-electric-pair-angle-bracket)))
+  (js-indent-level . 2))
 #+end_src
 
 *** Terraform
@@ -1383,18 +2911,49 @@ reformatter を使い、保存時に自動フォーマットする。prettier �
   :hook (terraform-mode-hook . terraform-format-on-save-mode))
 #+end_src
 
+*** YAML
+
+#+begin_src emacs-lisp :tangle yes
+(leaf yaml-mode
+  :ensure t
+  :mode (("\\.yml\\'" . yaml-mode)
+         ("\\.yaml\\'" . yaml-mode)))
+#+end_src
+
 *** Markdown
 
-pandoc で GitHub 風 HTML に変換し、shr でプレビューする。
+pandoc で GitHub 風 HTML に変換し、xwidget-webkit (WebKit) で
+実際の Web ブラウザのようにリッチ表示する。=```mermaid= コードブロックは
+Mermaid.js (CDN) で図としてレンダリングする (インターネット接続が必要)。
 =C-c C-v= でプレビュー、=C-c C-x v= で保存時自動更新モードをトグルする。
+(xwidget 対応の GUI Emacs が必要。非対応環境では =C-c C-g= で外部ブラウザに開く)
 
 #+begin_src emacs-lisp :tangle yes
 (defvar my/markdown-preview-css
   "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.6;color:#24292e;background:#fff;padding:32px;max-width:900px;margin:0 auto}h1,h2{border-bottom:1px solid #eaecef;padding-bottom:.3em}h1,h2,h3,h4,h5,h6{margin-top:24px;margin-bottom:16px;font-weight:600;line-height:1.25}code,tt{background-color:rgba(27,31,35,.05);border-radius:3px;font-size:85%;padding:.2em .4em}pre{background-color:#f6f8fa;border-radius:6px;font-size:85%;line-height:1.45;overflow:auto;padding:16px}pre code,pre tt{background:transparent;border:0;font-size:100%;padding:0;word-break:normal}blockquote{border-left:.25em solid #dfe2e5;color:#6a737d;padding:0 1em;margin:0 0 16px}table{border-collapse:collapse;width:100%;margin-bottom:16px}td,th{border:1px solid #dfe2e5;padding:6px 13px}tr:nth-child(2n){background-color:#f6f8fa}img{max-width:100%;box-sizing:content-box}a{color:#0366d6;text-decoration:none}a:hover{text-decoration:underline}hr{border:0;border-top:1px solid #eaecef;margin:24px 0}ul,ol{padding-left:2em;margin-bottom:16px}li+li{margin-top:.25em}"
   "GitHub 風 CSS for markdown preview.")
 
+(defvar my/markdown-preview-mermaid-header
+  "<style>pre.mermaid{background:transparent;padding:0;border:0;text-align:center}</style>
+<script type=\"module\">
+import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+mermaid.initialize({startOnLoad:false});
+window.addEventListener('load',function(){
+  document.querySelectorAll('pre.mermaid > code').forEach(function(c){
+    c.parentElement.textContent = c.textContent;
+  });
+  mermaid.run({querySelector:'pre.mermaid'});
+});
+</script>"
+  "Mermaid コードブロックをブラウザ同様に図へレンダリングする HTML ヘッダ。
+=```mermaid= ブロックは pandoc により =<pre class=\"mermaid\">= になるため、
+Mermaid.js を読み込んで描画する。CDN を使うためインターネット接続が必要。")
+
+(defvar-local my/markdown-preview--last-html nil
+  "直近に生成したプレビュー HTML。再生成時に削除して /tmp の増殖を防ぐ。")
+
 (defun my/markdown-preview--render (buf)
-  "BUF のマークダウンを HTML に変換し、ファイルパスを返す."
+  "BUF のマークダウンを GitHub 風 HTML に変換し、ファイルパスを返す."
   (let* ((md-tmp (unless (buffer-file-name buf)
                    (let ((f (make-temp-file "md-src-" nil ".md")))
                      (with-current-buffer buf
@@ -1402,8 +2961,10 @@ pandoc で GitHub 風 HTML に変換し、shr でプレビューする。
                      f)))
          (md-file (or (buffer-file-name buf) md-tmp))
          (html-file (make-temp-file "md-preview-" nil ".html"))
-         (css-file (make-temp-file "md-css-" nil ".css")))
+         (css-file (make-temp-file "md-css-" nil ".css"))
+         (header-file (make-temp-file "md-mermaid-" nil ".html")))
     (write-region my/markdown-preview-css nil css-file)
+    (write-region my/markdown-preview-mermaid-header nil header-file)
     (unless (= 0 (call-process "pandoc" nil nil nil
                                "-f" "gfm"
                                "-t" "html5"
@@ -1411,33 +2972,46 @@ pandoc で GitHub 風 HTML に変換し、shr でプレビューする。
                                "--embed-resources"
                                "--syntax-highlighting=tango"
                                (format "--css=%s" css-file)
+                               (format "--include-in-header=%s" header-file)
                                "-o" html-file
                                md-file))
       (delete-file css-file)
+      (delete-file header-file)
       (when md-tmp (delete-file md-tmp))
+      (delete-file html-file)
       (error "pandoc の実行に失敗しました"))
     (delete-file css-file)
+    (delete-file header-file)
     (when md-tmp (delete-file md-tmp))
+    ;; 前回のプレビュー HTML を破棄（毎回ユニークな URL にして WebKit に再読込させる）
+    (with-current-buffer buf
+      (when (and my/markdown-preview--last-html
+                 (file-exists-p my/markdown-preview--last-html))
+        (ignore-errors (delete-file my/markdown-preview--last-html)))
+      (setq my/markdown-preview--last-html html-file))
     html-file))
 
-(defun my/markdown-preview ()
-  "現在のマークダウンバッファを shr でプレビューする."
-  (interactive)
+(defun my/markdown-preview (&optional select)
+  "現在のマークダウンバッファを WebKit (xwidget) でブラウザのようにプレビューする.
+pandoc で GitHub 風 HTML に変換し、xwidget-webkit で描画する。
+インタラクティブ呼び出し時はプレビュー window を選択する。"
+  (interactive (list t))
+  (unless (and (display-graphic-p) (featurep 'xwidget-internal))
+    (user-error "WebKit プレビューには xwidget 対応の GUI Emacs が必要です"))
+  (require 'xwidget)
   (let* ((src-buf (current-buffer))
          (html-file (my/markdown-preview--render src-buf))
-         (preview-buf-name (format "*md-preview: %s*"
-                                   (or (buffer-file-name src-buf)
-                                       (buffer-name src-buf)))))
-    (with-current-buffer (get-buffer-create preview-buf-name)
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert-file-contents html-file)
-        (let ((dom (libxml-parse-html-region (point-min) (point-max))))
-          (erase-buffer)
-          (shr-insert-document dom)))
-      (goto-char (point-min))
-      (special-mode)
-      (pop-to-buffer (current-buffer)))))
+         (url (concat "file://" html-file)))
+    ;; 既存の WebKit セッションを再利用しつつ URL をロード（編集中の window 構成は保持）
+    (save-window-excursion
+      (xwidget-webkit-browse-url url))
+    (let* ((session (xwidget-webkit-current-session))
+           (buf (and session (xwidget-buffer session))))
+      (unless (buffer-live-p buf)
+        (error "WebKit セッションの取得に失敗しました"))
+      (if select
+          (pop-to-buffer buf)
+        (display-buffer buf)))))
 
 (define-minor-mode my/markdown-auto-preview-mode
   "保存時に自動でマークダウンプレビューを更新するマイナーモード."
@@ -1453,7 +3027,244 @@ pandoc で GitHub 風 HTML に変換し、shr でプレビューする。
   :bind
   (:gfm-mode-map
    ("C-c C-v" . my/markdown-preview)
-   ("C-c C-x v" . my/markdown-auto-preview-mode)))
+   ("C-c C-x v" . my/markdown-auto-preview-mode)
+   ("C-c C-g" . browse-url-of-file)))
+#+end_src
+
+*** Org プレビュー
+
+pandoc で GitHub 風 HTML に変換し、xwidget-webkit (WebKit) で
+実際の Web ブラウザのようにリッチ表示する。=C-c C-v= でプレビュー、
+=C-c C-x v= で保存時自動更新モードをトグルする。
+(xwidget 対応の GUI Emacs が必要。非対応環境では =C-c C-g= で外部ブラウザに開く)
+
+CSS・Mermaid ヘッダは =my/markdown-preview-css= / =my/markdown-preview-mermaid-header=
+を共用する（markdown セクションで定義済み）。
+
+#+begin_src emacs-lisp :tangle yes
+(defvar-local my/org-preview--last-html nil
+  "直近に生成したプレビュー HTML。再生成時に削除して /tmp の増殖を防ぐ。")
+
+(defun my/org-preview--render (buf)
+  "BUF の org ファイルを GitHub 風 HTML に変換し、ファイルパスを返す."
+  (let* ((org-tmp (unless (buffer-file-name buf)
+                    (let ((f (make-temp-file "org-src-" nil ".org")))
+                      (with-current-buffer buf
+                        (write-region (point-min) (point-max) f))
+                      f)))
+         (org-file (or (buffer-file-name buf) org-tmp))
+         (html-file (make-temp-file "org-preview-" nil ".html"))
+         (css-file (make-temp-file "org-css-" nil ".css"))
+         (header-file (make-temp-file "org-mermaid-" nil ".html")))
+    (write-region my/markdown-preview-css nil css-file)
+    (write-region my/markdown-preview-mermaid-header nil header-file)
+    (unless (= 0 (call-process "pandoc" nil nil nil
+                               "-f" "org"
+                               "-t" "html5"
+                               "--standalone"
+                               "--embed-resources"
+                               "--syntax-highlighting=tango"
+                               (format "--css=%s" css-file)
+                               (format "--include-in-header=%s" header-file)
+                               "-o" html-file
+                               org-file))
+      (delete-file css-file)
+      (delete-file header-file)
+      (when org-tmp (delete-file org-tmp))
+      (delete-file html-file)
+      (error "pandoc の実行に失敗しました"))
+    (delete-file css-file)
+    (delete-file header-file)
+    (when org-tmp (delete-file org-tmp))
+    (with-current-buffer buf
+      (when (and my/org-preview--last-html
+                 (file-exists-p my/org-preview--last-html))
+        (ignore-errors (delete-file my/org-preview--last-html)))
+      (setq my/org-preview--last-html html-file))
+    html-file))
+
+(defun my/org-preview (&optional select)
+  "現在の org バッファを WebKit (xwidget) でプレビューする.
+pandoc で GitHub 風 HTML に変換し、xwidget-webkit で描画する。"
+  (interactive (list t))
+  (unless (and (display-graphic-p) (featurep 'xwidget-internal))
+    (user-error "WebKit プレビューには xwidget 対応の GUI Emacs が必要です"))
+  (require 'xwidget)
+  (let* ((src-buf (current-buffer))
+         (html-file (my/org-preview--render src-buf))
+         (url (concat "file://" html-file)))
+    (save-window-excursion
+      (xwidget-webkit-browse-url url))
+    (let* ((session (xwidget-webkit-current-session))
+           (buf (and session (xwidget-buffer session))))
+      (unless (buffer-live-p buf)
+        (error "WebKit セッションの取得に失敗しました"))
+      (if select
+          (pop-to-buffer buf)
+        (display-buffer buf)))))
+
+(define-minor-mode my/org-auto-preview-mode
+  "保存時に自動で org プレビューを更新するマイナーモード."
+  :lighter " OrgPv"
+  (if my/org-auto-preview-mode
+      (add-hook 'after-save-hook #'my/org-preview nil t)
+    (remove-hook 'after-save-hook #'my/org-preview t)))
+
+(with-eval-after-load 'org
+  ;; C-c C-v は org-babel prefix だが、プレビューを優先して上書きする
+  (evil-define-key '(normal insert visual motion emacs) org-mode-map
+    (kbd "C-c C-v")   #'my/org-preview
+    (kbd "C-c C-x v") #'my/org-auto-preview-mode
+    (kbd "C-c C-g")   #'browse-url-of-file))
+#+end_src
+
+*** Web 検索
+
+=C-c w= で Google 検索する。結果は xwidget-webkit (WebKit) で Emacs 内に
+ブラウザ同様にリッチ表示する。リージョン選択中はその文字列、それ以外は
+point のシンボルを既定の検索語にする。
+
+WebKit バッファ内では =o= で Vimium 風のリンクヒントを起動する。ページ内の
+リンクを JavaScript で抽出し、completing-read (vertico) でテキスト/URL を
+絞り込んで開く。
+
+#+begin_src emacs-lisp :tangle yes
+(defun my/web-search (query)
+  "QUERY を Google で検索し、結果を xwidget-webkit (WebKit) で Emacs 内に表示する.
+リージョン選択中はその文字列、それ以外は point のシンボルを既定値にする。"
+  (interactive
+   (let ((default (if (use-region-p)
+                      (buffer-substring-no-properties (region-beginning) (region-end))
+                    (thing-at-point 'symbol t))))
+     (list (read-string (format-prompt "Web 検索 (Google)" default) nil nil default))))
+  (unless (and (display-graphic-p) (featurep 'xwidget-internal))
+    (user-error "WebKit 表示には xwidget 対応の GUI Emacs が必要です"))
+  (require 'xwidget)
+  (let ((q (string-trim (or query ""))))
+    (when (string-empty-p q)
+      (user-error "検索語が空です"))
+    (let ((url (concat "https://www.google.com/search?q=" (url-hexify-string q))))
+      ;; 既存の WebKit セッションを再利用しつつ URL をロード（編集中の window 構成は保持）
+      (save-window-excursion
+        (xwidget-webkit-browse-url url))
+      (let* ((session (xwidget-webkit-current-session))
+             (buf (and session (xwidget-buffer session))))
+        (unless (buffer-live-p buf)
+          (error "WebKit セッションの取得に失敗しました"))
+        (pop-to-buffer buf)))))
+
+(global-set-key (kbd "C-c w") #'my/web-search)
+
+;; --- Vimium 風リンクヒント (xwidget-webkit) ---
+;; ページ内の <a href> を JS で抽出し、completing-read で選んで遷移する。
+(defconst my/xwidget-webkit-collect-links-js
+  "JSON.stringify(Array.prototype.slice.call(document.querySelectorAll('a[href]')).map(function(a){return {text:(a.innerText||a.textContent||'').replace(/\\s+/g,' ').trim().slice(0,120), url:a.href};}).filter(function(x){return x.url && x.url.indexOf('javascript:')!==0;}))"
+  "現在の WebKit ページのリンクを JSON 文字列で返す JavaScript。")
+
+(defun my/xwidget-webkit-hint--open (result)
+  "RESULT (リンク配列の JSON 文字列) から completing-read で選んで遷移する."
+  (let ((parsed (ignore-errors
+                  (json-parse-string (or result "[]")
+                                     :object-type 'alist :array-type 'list))))
+    (unless (listp parsed)
+      (setq parsed nil))
+    (unless parsed
+      (user-error "リンクが取得できませんでした"))
+    (let ((seen (make-hash-table :test 'equal))
+          (candidates nil))
+      (dolist (link parsed)
+        (let* ((text (or (alist-get 'text link) ""))
+               (url (alist-get 'url link))
+               (label (format "%s  —  %s"
+                              (if (string-empty-p text) "(no text)" text)
+                              url)))
+          (when (and url (not (gethash label seen)))
+            (puthash label url seen)
+            (push (cons label url) candidates))))
+      (setq candidates (nreverse candidates))
+      (let* ((choice (completing-read "Link: " candidates nil t))
+             (url (cdr (assoc choice candidates)))
+             (session (xwidget-webkit-current-session)))
+        (when (and url session)
+          (xwidget-webkit-goto-uri session url))))))
+
+(defun my/xwidget-webkit-hint ()
+  "現在の WebKit ページのリンクを completing-read で選んで開く (Vimium 風)."
+  (interactive)
+  (let ((session (xwidget-webkit-current-session)))
+    (unless session
+      (user-error "WebKit セッションがありません"))
+    (xwidget-webkit-execute-script
+     session my/xwidget-webkit-collect-links-js #'my/xwidget-webkit-hint--open)))
+
+;; --- ページ内検索 (xwidget-webkit) ---
+;; macOS の xwidget ビルドでは組込みの xwidget-webkit-isearch-mode が
+;; "Widget has no ongoing search operation" で失敗するため、ブラウザ標準の
+;; window.find() を JS で呼ぶ自前検索に差し替える。
+(defvar-local my/xwidget-webkit-search--last ""
+  "直近のページ内検索語。")
+
+(defun my/xwidget-webkit-search--find (query backward)
+  "QUERY を window.find() で検索する。BACKWARD が非 nil なら後方検索。"
+  (require 'json)
+  (let ((session (xwidget-webkit-current-session)))
+    (unless session
+      (user-error "WebKit セッションがありません"))
+    ;; window.find(string, caseSensitive, backwards, wrapAround, ...)
+    (xwidget-webkit-execute-script
+     session
+     (format "window.find(%s, false, %s, true, false, false, false)"
+             (json-encode-string query)
+             (if backward "true" "false")))))
+
+(defun my/xwidget-webkit-search--repeat ()
+  "検索直後に C-s/C-r で次・前のヒットへ移動できる transient map を有効化する。
+他のキーを押すまで C-s=次・C-r=前 が継続する。"
+  (set-transient-map
+   (let ((map (make-sparse-keymap)))
+     (define-key map (kbd "C-s") #'my/xwidget-webkit-search-next)
+     (define-key map (kbd "C-r") #'my/xwidget-webkit-search-previous)
+     map)
+   t
+   nil
+   "C-s: 次  C-r: 前"))
+
+(defun my/xwidget-webkit-search (query)
+  "ページ内をテキスト検索する (直近の検索語が既定値)。
+検索後は C-s で次・C-r で前のヒットへ移動できる。"
+  (interactive
+   (list (read-string (format-prompt "ページ内検索" my/xwidget-webkit-search--last)
+                      nil nil my/xwidget-webkit-search--last)))
+  (let ((q (or query "")))
+    (when (string-empty-p q)
+      (user-error "検索語が空です"))
+    (setq my/xwidget-webkit-search--last q)
+    (my/xwidget-webkit-search--find q nil)
+    (my/xwidget-webkit-search--repeat)))
+
+(defun my/xwidget-webkit-search-next ()
+  "直近の検索語で次のヒットへ移動する。"
+  (interactive)
+  (if (> (length my/xwidget-webkit-search--last) 0)
+      (progn
+        (my/xwidget-webkit-search--find my/xwidget-webkit-search--last nil)
+        (my/xwidget-webkit-search--repeat))
+    (call-interactively #'my/xwidget-webkit-search)))
+
+(defun my/xwidget-webkit-search-previous ()
+  "直近の検索語で前方向 (後方) のヒットへ移動する。"
+  (interactive)
+  (if (> (length my/xwidget-webkit-search--last) 0)
+      (progn
+        (my/xwidget-webkit-search--find my/xwidget-webkit-search--last t)
+        (my/xwidget-webkit-search--repeat))
+    (call-interactively #'my/xwidget-webkit-search)))
+
+(with-eval-after-load 'xwidget
+  (define-key xwidget-webkit-mode-map (kbd "o") #'my/xwidget-webkit-hint)
+  ;; 組込み isearch (macOS で壊れている) を window.find ベースに置き換え
+  (define-key xwidget-webkit-mode-map (kbd "C-s") #'my/xwidget-webkit-search)
+  (define-key xwidget-webkit-mode-map (kbd "C-r") #'my/xwidget-webkit-search-previous))
 #+end_src
 
 ** コミュニケーション

@@ -40,3 +40,6 @@ authinfo
 .authinfo
 .netrc
 /.agent-shell/
+
+# Claude Code / Codex: 端末ごとのローカル専用ファイル (勤務先情報などを含むため公開しない)
+claude/skills/*/LOCAL.md

@@ -1,6 +1,19 @@
 [user]
-	email = kitano.atsushi@aquamarine-cloud.net
+	# サンプル値。実際のメールアドレスは ~/.gitconfig.local (Git 管理外) で上書きする
+	email = you@example.com
 	name = AtsushiKitano
 
 [core]
 	editor = emacs
+	pager = delta
+[interactive]
+	diffFilter = delta --color-only
+[delta]
+	navigate = true
+	line-numbers = true
+[merge]
+	conflictStyle = zdiff3
+
+# 端末ごとの設定 (user.email など)。末尾で読み込み、上記の値を上書きする
+[include]
+	path = ~/.gitconfig.local
