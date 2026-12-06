@@ -104,6 +104,7 @@ make services       # rift を起動
 
 ```sh
 make setup-slack    # Slack 認証情報を ~/.authinfo に書き込む
+make setup-context7 # Context7 の API キーを 1Password から読み、Claude Code の MCP に登録する
 ```
 
 リンクは個別に実行することもできる。

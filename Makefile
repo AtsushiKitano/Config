@@ -10,7 +10,7 @@ export PATH := $(HOMEBREW_PREFIX)/bin:/usr/local/bin:$(PATH)
 
 .PHONY: all setup bootstrap sync link link-pre link-dotfiles link-emacs link-rift link-yabai \
         link-karabiner link-ghostty link-kitty link-mise link-herdr link-macskk link-claude link-codex \
-        link-launchd link-hammerspoon macos-defaults install homebrew services setup-slack org-sync-setup \
+        link-launchd link-hammerspoon macos-defaults install homebrew services setup-slack setup-context7 org-sync-setup \
         emacs-install emacs-daemon-setup doctor
 
 # --------------------------------------------------------------------------
@@ -248,6 +248,10 @@ homebrew:
 # Slack: ~/.authinfo に認証情報を書き込む
 setup-slack:
 	@bash "$(REPO_DIR)/scripts/setup-slack.sh"
+
+# Context7: API キーを 1Password から読み、Claude Code の MCP サーバーとして登録する
+setup-context7:
+	@bash "$(REPO_DIR)/scripts/setup-context7.sh"
 
 # 環境ヘルスチェック: dotfiles ドリフト、Brewfile 同期状態、launchd 状態、
 # init.org / init.el の鮮度を一覧表示する。終了コードは常に 0 (情報出力)。
