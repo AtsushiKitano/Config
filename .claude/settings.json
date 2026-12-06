@@ -5,8 +5,6 @@
       "Bash(im-select)",
       "Bash(rift-cli:*)",
       "Bash(rift service:*)",
-      "Bash(emacsclient:*)",
-      "Bash(emacs:*)",
       "Bash(/Applications/Emacs.app/Contents/MacOS/Emacs --batch --eval \"\\(message \\\\\"%s\\\\\" \\(featurep 'xwidget-internal\\)\\)\")"
     ]
   }
