@@ -80,7 +80,7 @@ make sync         # 既存 Mac の設定・パッケージ・サービスを最�
   `make link-claude` で張ったリンクなので、`~/.claude/...` 側ではなく `claude/` を編集する。
   - `claude/CLAUDE.md`: 共通指示（Codex の `~/.codex/AGENTS.md` も兼ねる）
   - `claude/settings.json`: ユーザー設定（OTEL、汎用の権限、hooks、statusline、plugins、autoMode）
-  - `claude/hooks/` `claude/statusline-command.sh` `claude/skills/`
+  - `claude/hooks/` `claude/statusline-command.sh` `claude/skills/` `claude/agents/`
   - Skill を追加したら `make link-claude link-codex` を再実行する。
 - **`.conf` 専用**の設定は `.claude/settings.json`（Emacs・rift など）と
   `.claude/skills/emacs-config/`。全プロジェクトに効かせたいものはここに書かない。

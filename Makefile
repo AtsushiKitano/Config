@@ -131,7 +131,7 @@ link-herdr:
 # ファイル / Skill 単位でリンクする。.claude/ は .conf プロジェクト専用設定なのでリンクしない。
 link-claude:
 	@echo "[claude] Linking to $$HOME/.claude"
-	@mkdir -p "$$HOME/.claude/hooks" "$$HOME/.claude/skills"
+	@mkdir -p "$$HOME/.claude/hooks" "$$HOME/.claude/skills" "$$HOME/.claude/agents"
 	@ln -fnsv "$(REPO_DIR)/claude/CLAUDE.md"             "$$HOME/.claude/CLAUDE.md"
 	@ln -fnsv "$(REPO_DIR)/claude/settings.json"         "$$HOME/.claude/settings.json"
 	@ln -fnsv "$(REPO_DIR)/claude/statusline-command.sh" "$$HOME/.claude/statusline-command.sh"
@@ -140,6 +140,9 @@ link-claude:
 	done
 	@for d in $(REPO_DIR)/claude/skills/*/; do \
 		ln -fnsv "$${d%/}" "$$HOME/.claude/skills/$$(basename $$d)"; \
+	done
+	@for f in $(REPO_DIR)/claude/agents/*.md; do \
+		ln -fnsv "$$f" "$$HOME/.claude/agents/$$(basename $$f)"; \
 	done
 
 # Codex: Claude Code と共通の指示・Skill → ~/.codex/

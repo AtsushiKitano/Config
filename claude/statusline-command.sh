@@ -40,4 +40,10 @@ if [ -n "$used" ]; then
     line="$line  ctx:${printf_used}%"
 fi
 
+# Session cost
+cost=$(echo "$input" | jq -r '.cost.total_cost_usd // empty')
+if [ -n "$cost" ]; then
+    line="$line  \$$(printf "%.2f" "$cost")"
+fi
+
 printf "%s" "$line"
