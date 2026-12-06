@@ -2,7 +2,6 @@
   "env": {
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
     "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
-    "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1",
     "OTEL_METRICS_EXPORTER": "otlp",
     "OTEL_LOGS_EXPORTER": "otlp",
     "OTEL_TRACES_EXPORTER": "otlp",
@@ -94,6 +93,15 @@
       "Bash(gcloud run jobs executions list *)",
       "Bash(gcloud access-context-manager perimeters describe *)",
       "Bash(gcloud artifacts docker images list *)",
+      "Bash(gcloud run services list *)",
+      "Bash(gcloud run revisions list *)",
+      "Bash(gcloud run revisions describe *)",
+      "Bash(gcloud run services get-iam-policy *)",
+      "Bash(gcloud projects get-iam-policy *)",
+      "Bash(gcloud sql instances describe *)",
+      "Bash(gcloud sql instances list *)",
+      "Bash(gcloud config list)",
+      "Bash(gcloud auth list)",
       "mcp__claude_ai_Google_Slides__read_slide_page_thumbnail",
       "mcp__claude_ai_Google_Slides__read_presentation",
       "mcp__claude_ai_Google_Slides__read_slide_page",
@@ -178,6 +186,18 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/format-on-edit.sh\"",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
@@ -232,5 +252,60 @@
       "**Org-specific CLIs**: None configured — standard tooling (make, emacs, mise, brew, op, gh, kubectl)",
       "In ~/.conf, routine edits under Emacs/init.org, dotfiles/, claude/, macos/, scripts/, launchd/, linux/manjaro/ are the project's normal working set"
     ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true,
+    "excludedCommands": [
+      "docker",
+      "docker *",
+      "gh *",
+      "git push *",
+      "git fetch *",
+      "git pull *",
+      "git clone *",
+      "gcloud *",
+      "terraform *",
+      "brew *",
+      "mise *"
+    ],
+    "filesystem": {
+      "allowWrite": [
+        "~/Library/Caches/go-build",
+        "~/go/pkg/mod",
+        "~/Library/Caches/golangci-lint",
+        "~/.npm",
+        "~/Library/pnpm",
+        "~/Library/Caches/pip",
+        "~/.cache"
+      ],
+      "denyRead": [
+        "~/.ssh",
+        "~/.aws",
+        "~/.config/gcloud",
+        "~/.config/gh",
+        "~/.authinfo",
+        "~/.netrc"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "api.github.com",
+        "*.githubusercontent.com",
+        "registry.npmjs.org",
+        "*.npmjs.org",
+        "proxy.golang.org",
+        "sum.golang.org",
+        "golang.org",
+        "go.dev",
+        "storage.googleapis.com",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "registry.terraform.io",
+        "releases.hashicorp.com"
+      ],
+      "allowLocalBinding": true
+    }
   }
 }

@@ -7,5 +7,16 @@
       "Bash(rift service:*)",
       "Bash(/Applications/Emacs.app/Contents/MacOS/Emacs --batch --eval \"\\(message \\\\\"%s\\\\\" \\(featurep 'xwidget-internal\\)\\)\")"
     ]
+  },
+  "sandbox": {
+    "excludedCommands": [
+      "make *",
+      "emacsclient *",
+      "emacs *",
+      "rift-cli *",
+      "rift *",
+      "macism *",
+      "im-select"
+    ]
   }
 }
