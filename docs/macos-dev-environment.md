@@ -21,16 +21,16 @@
 
 ## 1. gcloud 環境・プロジェクト切替
 
-DAE 関連プロジェクトの gcloud 構成（configuration）を作成済み。構成を切り替えることで、アカウント・プロジェクトをまとめて変更できる。
+業務・個人プロジェクトごとの gcloud 構成（configuration）を作成済み。構成を切り替えることで、アカウント・プロジェクトをまとめて変更できる。
 
-### 作成済みの構成
+### 構成の例（サンプル値）
 
 | 構成名 | プロジェクト |
 |--------|--------------|
-| `default` | `be-kitano-atsushi`（個人） |
-| `ai-mlops-dev` | `ai-mlops-dev` |
-| `ai-mlops-stg` | `ai-mlops-stg` |
-| `ai-mlops-prd` | `ai-mlops-prd` |
+| `default` | `my-personal-project`（個人） |
+| `example-app-dev` | `example-app-dev` |
+| `example-app-stg` | `example-app-stg` |
+| `example-app-prd` | `example-app-prd` |
 | `example-admin` | `example-admin` |
 | `example-dns` | `example-dns` |
 
@@ -121,7 +121,7 @@ git の差分・マージ表示を見やすくする。`~/.gitconfig`（dotfiles
 ```sh
 # 例: リポジトリごとに gcloud プロジェクトを固定
 cd ~/path/to/repo
-echo 'export GOOGLE_CLOUD_PROJECT=ai-mlops-dev' > .envrc
+echo 'export GOOGLE_CLOUD_PROJECT=example-app-dev' > .envrc
 direnv allow      # 初回のみ承認（.envrc 変更時も都度 allow が必要）
 ```
 

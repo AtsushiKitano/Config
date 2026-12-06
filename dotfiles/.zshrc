@@ -34,7 +34,7 @@ fi
 export PATH="$PATH:$HOME/.local/bin"
 
 # bun completions
-[ -s "/Users/kitano-atsushi/.bun/_bun" ] && source "/Users/kitano-atsushi/.bun/_bun"
+[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
 
 # bun
 export BUN_INSTALL="$HOME/.bun"
