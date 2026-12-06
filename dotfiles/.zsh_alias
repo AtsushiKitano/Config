@@ -8,7 +8,8 @@ fi
 
 alias -g L='| less'
 alias -g G='| grep'
-alias cd='cdls'
+# Claude Code のシェル（CLAUDECODE=1）では cd 後の ls を出さない（出力がコンテキストを消費するため）
+[[ -z "$CLAUDECODE" ]] && alias cd='cdls'
 alias mkdir='mkdir -p'
 
 
