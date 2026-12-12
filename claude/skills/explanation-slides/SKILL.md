@@ -41,6 +41,8 @@ HTML資料を保存する前に、次の手順で登録先を決める。
 
 `project-name` は資料の対象プロジェクト、`slide-name` は資料一式の名前を表す。スライド1枚ごとではなく、1つの資料一式を1つの `index.html` にまとめる。
 
+`PAGES_BASE_URL` が空の場合（Pagesを使わない場合）は、同じフォルダにPDF版 `slides.pdf` も登録する。HTMLを元データとし、PDFはブラウザ上（GitHubのファイル表示など）で確認するための派生物として扱う。改訂でHTMLを更新したらPDFも作り直し、同じcommitに含める。
+
 既存の命名とフォルダを優先し、新規名はURLで扱いやすい英小文字・数字・ハイフンを基本にする。対象プロジェクトと資料名は依頼内容から決め、特定できない場合だけ確認する。改訂では同じ資料のパスを更新し、別資料を上書きしない。
 
 例：プロジェクト `workflow-improvement` の資料 `approval-proposal` は次の場所へ保存する。
@@ -50,16 +52,25 @@ HTML資料を保存する前に、次の手順で登録先を決める。
 └── docs/
     └── workflow-improvement/
         └── approval-proposal/
-            └── index.html
+            ├── index.html
+            └── slides.pdf   # PAGES_BASE_URL が空の場合
 ```
 
 登録前にclone先と適用される `AGENTS.md`（`CLAUDE.md`）、作業ツリーの状態を確認し、既存の未コミット変更を保持する。画像等を別ファイルにする場合は同じ資料フォルダ内に置き、相対パスで参照する。
 
 資料一覧が既にある場合は既存の構造に沿ってリンクを追加する。一覧がない場合に `docs/index.html` の既存資料を無断で一覧へ置き換えない。
 
+### PDF版の作成
+
+- HTMLに印刷用CSSを入れ、1スライドがPDFの1ページになるようにする（`@page { size: 16in 9in; margin: 0; }`、スライドごとの改ページ、印刷時の背景色の保持）。画面表示のデザインは変えない。
+- ヘッドレスChromeなど利用できるツールで `index.html` から `slides.pdf` を生成する。登録先リポジトリのREADME等に手順があればそれに従う。
+- 生成後、ページ数がスライド数と一致すること、各ページで文字や図が切れていないことを確認する。PDFを生成・確認できなかった場合は、HTMLだけを登録した旨をそのまま報告する。
+
 ### 公開
 
 `PAGES_BASE_URL` が設定されている場合、共有URLは `{{PAGES_BASE_URL}}<project-name>/<slide-name>/` となる（URLには `docs/` を含めない）。上記の例では `{{PAGES_BASE_URL}}workflow-improvement/approval-proposal/` になる。
+
+`PAGES_BASE_URL` が空の場合は共有URLを案内せず、登録したHTMLとPDFのリポジトリ内パスを伝える。閲覧方法（cloneして手元でHTMLを開く、GitHub上でPDFを開くなど）は登録先リポジトリのREADMEの記載に従って案内する。
 
 ローカルへの登録と公開を区別する。commit・push・公開は、その依頼で許可されている範囲に従って行う。公開依頼がある場合はデフォルトブランチの `docs/` への反映とPagesの配信成功を確認する。公開前のURLは「公開後の予定URL」として案内する。`PAGES_PRIVATE` が `true` の場合は、Pagesの閲覧範囲（読み取り権限者限定、`public: false`）を維持する。
 
